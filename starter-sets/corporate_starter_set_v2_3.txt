@@ -1,0 +1,79 @@
+CORPORATE STARTER SET (v2.3)
+
+Purpose: build the shared business functions from one definition so Finance, Workforce, Compliance, and Marketing are named and structured the same way in every industry, whether the business sells to consumers, to other businesses, or through distributors and dealers. Build the full model for this business as usual, with all of its Operations, Business, and Corporate domains, and add these domains to it. Everything else stays fully specific to this industry.
+
+1. Domains
+Create these Corporate domains with exactly these names: finance, workforce, compliance.
+Create one domain named exactly marketing in the Business division. Create it even when the business description does not mention marketing: every business that sells something markets it.
+Keep the division balance rules: Operations and Business at least 80% of domains, Corporate at most 20%, and no Corporate domain until Operations and Business each have at least two. If the balance rule leaves room for only some of the Corporate domains, keep finance first, then workforce, then compliance.
+
+2. Marketing division placement
+Marketing is customer-facing, so it always goes in the Business division, never in Corporate, and it does not count toward the Corporate share. Where the industry already uses marketing for its commercial selling, for example downstream fuel marketing in oil and gas with retail sites, rack prices, fuel cards, and dealer agreements, keep those industry products in the same marketing domain alongside the required products. Keep marketing separate from sales, customer, and service domains, and link to the customer, account, and product records those domains already own instead of copying them.
+
+3. Naming rules
+Use the product names below exactly as written. Do not create synonyms for them. Do not prefix product names with the domain name unless the name below already includes it.
+- finance: use gl_account, never general_ledger_account or ledger_account. Use journal_entry_line, never journal_line.
+- workforce: use employee, never staff_member, associate, or worker. Use benefit_enrollment, never benefit_enrolment. Use position, never job_position or workforce_position.
+- marketing: use campaign, never marketing_campaign or promo_campaign. Use audience_segment, never segment, customer_segment, or target_audience. Use channel, never marketing_channel or media_channel. Use creative_asset, never ad_creative or content_asset. Use marketing_consent, never opt_in, communication_preference, or consent_record. Use marketing_event, never event or campaign_event.
+Attributes: use the core attribute names below exactly as written, on the product they are listed under. Do not rename them, do not add suffixes such as _code or _name to them, and do not change an _id, _code, or _date name into another form: currency_code stays currency_code, account_status stays account_status, and parent_legal_entity_id stays parent_legal_entity_id. Add other attributes freely.
+Descriptions: describe each domain and product in business terms for this industry. Do not mention this starter set, required products, division rules, or the Corporate share in any description.
+
+4. finance domain: required products and core attributes
+- legal_entity: legal_name, entity_type, registration_number, parent_legal_entity_id, incorporation_date, fiscal_year_end_month
+- gl_account: account_number, account_name, account_type, account_group, account_status, currency_code
+- journal_entry: document_number, document_type, document_date, posting_date, fiscal_year, fiscal_period, currency_code, exchange_rate, posting_status, reversal_indicator, intercompany_indicator, legal_entity_id
+- journal_entry_line: journal_entry_id, line_number, gl_account_id, cost_center_id, debit_credit_indicator, amount, tax_code, tax_amount
+- cost_center: cost_center_code, cost_center_name, cost_center_type, cost_center_status, parent_cost_center_id, currency_code
+- profit_center: profit_center_code, profit_center_name, profit_center_type, profit_center_status, parent_profit_center_id, currency_code
+- ap_invoice: invoice_number, invoice_type, vendor_id, invoice_date, due_date, posting_date, gross_amount, net_amount, tax_amount, currency_code, payment_terms, invoice_status, approval_status
+- ar_invoice: invoice_number, customer_id, invoice_date, due_date, gross_amount, net_amount, tax_amount, currency_code, payment_terms, invoice_status
+- bank_account: account_number, account_name, bank_name, iban, account_type, currency_code, account_status, last_reconciliation_date
+- budget_line: cost_center_id, gl_account_id, fiscal_year, fiscal_period, budget_amount, currency_code
+- fixed_asset: asset_number, asset_description, acquisition_date, acquisition_cost, depreciation_method, useful_life_years, accumulated_depreciation, net_book_value, asset_status, cost_center_id
+- intercompany_transaction: transaction_number, transaction_type, posting_date, fiscal_year, fiscal_period, transaction_amount, currency_code, exchange_rate, elimination_flag
+- exchange_rate: from_currency_code, to_currency_code, rate_type, rate, effective_date
+- fiscal_calendar: fiscal_year, fiscal_period, period_start_date, period_end_date, period_status
+
+5. workforce domain: required products and core attributes
+- employee: first_name, last_name, preferred_name, employment_status, employment_type, hire_date, termination_date, job_title, manager_employee_id, org_unit_id, position_id
+- org_unit: org_unit_name, org_unit_description, org_unit_status, parent_org_unit_id, effective_start_date, effective_end_date
+- position: position_code, title, position_type, position_status, job_family, org_unit_id, fte_allocation, effective_start_date, effective_end_date
+- payroll_run: pay_period_start_date, pay_period_end_date, pay_date, payroll_run_status, currency_code
+- leave_request: employee_id, leave_type, start_date, end_date, request_status
+- benefit_enrollment: employee_id, enrollment_number, enrollment_date, enrollment_status, coverage_tier, dependent_count, employee_contribution_amount, employer_contribution_amount, contribution_frequency
+- performance_review: employee_id, review_type, review_period_start_date, review_period_end_date, overall_rating, overall_rating_score, review_status, calibration_status
+- skill: skill_name, skill_category, skill_description
+- employee_skill: employee_id, skill_id, proficiency_level, assessed_date
+- training_course: course_code, course_name, course_type, delivery_method, duration_hours
+- training_completion: employee_id, training_course_id, completion_date, completion_status, score
+- certification: employee_id, certification_name, issuing_body, issue_date, expiration_date, certification_status
+
+6. compliance domain: required products and core attributes
+- obligation: obligation_code, obligation_type, obligation_description, obligation_status, source_regulation, owner_employee_id
+- audit_finding: finding_description, finding_severity, finding_status, identified_date, remediation_due_date, owner_employee_id
+- regulatory_filing: filing_type, filing_description, filing_status, due_date, submission_date, rejection_reason
+Compliance is mostly industry specific. Add the regulations, permits, accreditations, and controls this industry actually faces as additional compliance products.
+
+7. marketing domain: required products and core attributes
+- brand: brand_code, brand_name, brand_type, brand_status, parent_brand_id, launch_date
+- campaign: campaign_code, campaign_name, campaign_type, objective, campaign_status, brand_id, owner_employee_id, planned_start_date, planned_end_date, actual_start_date, actual_end_date, budget_amount, currency_code
+- channel: channel_code, channel_name, channel_type, channel_category, cost_model, channel_status
+- audience_segment: segment_code, segment_name, segment_type, definition_logic, refresh_frequency, last_refresh_timestamp, segment_status
+- campaign_audience: campaign_id, audience_segment_id, audience_role, planned_reach
+- creative_asset: asset_code, asset_name, asset_type, format, language_code, version_number, usage_rights, approval_status, brand_id
+- media_plan: plan_code, plan_name, campaign_id, flight_start_date, flight_end_date, planned_budget_amount, currency_code, approval_status
+- campaign_execution: campaign_id, channel_id, creative_asset_id, execution_number, execution_status, execution_start_timestamp, execution_end_timestamp
+- campaign_performance: campaign_execution_id, performance_date, impressions, clicks, conversions, spend_amount, revenue_amount, currency_code
+- marketing_budget: budget_code, fiscal_year, fiscal_period, cost_center_id, gl_account_id, channel_id, budget_amount, committed_amount, actual_spend_amount, currency_code, budget_status
+- marketing_spend: campaign_id, channel_id, vendor_id, spend_date, spend_type, spend_amount, currency_code, invoice_reference
+- lead: lead_source, campaign_id, lead_status, lead_score, created_timestamp, qualified_date, converted_date, converted_customer_id
+- marketing_consent: customer_id, channel_id, consent_type, consent_status, consent_source, consent_timestamp, expiration_date, jurisdiction_code
+- attribution_touchpoint: campaign_id, channel_id, customer_id, lead_id, touchpoint_timestamp, interaction_type, utm_source, utm_medium, utm_campaign, touchpoint_sequence_number, attribution_model, attribution_weight
+- marketing_event: event_code, event_name, event_type, campaign_id, start_date, end_date, venue_name, venue_city, registration_count, actual_attendance, event_status
+Link marketing_budget to cost_center and gl_account in finance, marketing_spend to the vendor or supplier, and owner_employee_id to employee in workforce.
+
+8. Customer profile
+Marketing depends on one customer profile. Make sure the customer domain has one profile product with one row per customer and a stable customer_id key; for business-to-business sellers, one row per customer account. Every marketing product that refers to a person or account joins to that key. Do not create a second customer table inside marketing.
+
+9. Industry extensions
+Keep every required product above, then add products that are truly specific to this industry inside the same domains. Examples: insurance actuarial reserves, energy AFE cost lines, or agriculture crop budgets in finance; loyalty_program, promotion, and coupon_redemption for retail and consumer goods; influencer and social_post for consumer brands; trade_show, co_op_fund_claim, and dealer_marketing_fund for manufacturers that sell through distributors and dealers; account_based_target for business-to-business sellers. Add industry-specific attributes to the required products where they matter. Do not rename or remove a required product or a core attribute.
