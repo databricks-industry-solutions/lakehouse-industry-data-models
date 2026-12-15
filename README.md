@@ -54,6 +54,8 @@ Under the hood it runs a multi-model ensemble across an eight-stage pipeline, wi
 
 **→ Full details, run instructions, the rule catalog, and the whitepaper: [`model-agent/readme.md`](./model-agent/readme.md).**
 
+**Starter sets:** [`starter-sets/`](./starter-sets/) holds vibe files that give the agent one shared definition for part of a model. The Corporate starter set asks the agent to build finance, workforce, compliance, and marketing with the same core products and names across industries, while the rest of the model stays specific to the business.
+
 **Learn more:** [Reimagining Data Modeling on the Lakehouse: Introducing Vibe Data Modeling](https://www.databricks.com/blog/reimagining-data-modeling-lakehouse-introducing-vibe-data-modeling) · [Jumpstart your Data Modeling with Databricks Industry Data Models](https://www.databricks.com/blog/jumpstart-your-data-modeling-databricks-industry-data-models).
 
 ---
@@ -293,6 +295,7 @@ Twenty-six industries are on `v1`; fourteen have a `v2` produced by a later agen
 ├── model-viewer/         # 4a · The viewer tool — interactive ER graph viewer (Databricks App)
 ├── model-installer/      # 4b · The model installer tool — deploy any model into Unity Catalog (+ sample data)
 ├── data-models/          # 5 · The example gallery — 40 industries × {ecm, mvm}, the agent's output
+├── starter-sets/         # Shared vibe files, e.g. the Corporate starter set (finance, workforce, compliance, marketing)
 ├── docs/                 # GitHub Pages interactive gallery
 └── tools/                # Repo maintenance helpers (manifest build, viewer sync)
 ```
