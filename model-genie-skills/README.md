@@ -1,6 +1,6 @@
 # Model Genie Skills
 
-*Take a generated vibe data model and form it to a customer's real data on Databricks — assess → build → validate → document, one domain at a time.*
+*Take a generated vibe data model and form it to a customer's real data on Databricks — assess → build → validate → document → accept → govern, one domain at a time.*
 
 ## Summary
 
@@ -9,11 +9,13 @@
   domain at a time, through a disciplined, phase-gated loop. Engineered stations with a human at the
   decision points, not a roaming agent.
 - **The loop** — `domain-model-assessment` (assess) → `etl-development-framework` (build) →
-  `domain-model-validation` (validate) → `domain-documentation` (document), with
+  `domain-model-validation` (validate) → `domain-documentation` (document) → `silver-acceptance`
+  (accept: the business confirms silver means what they think, and signs it off) →
+  `domain-governance` (govern: publish to Discover with tags, certification and concept Pages), with
   `autonomous-validation` governing execution discipline throughout and `domain-sync` keeping the
   model in sync after it's built.
 - **Handoff is through documents, not chat** — `etl_detailed_spec.md` → `build_manifest.md` →
-  `validation_summary.md`. Discovery runs once; everything downstream inherits it.
+  `validation_summary.md` → `acceptance_summary.md`. Discovery runs once; everything downstream inherits it.
 - **What you get** — a coherent, documented, validated **silver** layer, fast; the same skills
   accelerate the **gold/metrics** layer when there are existing KPIs to grade generated metrics
   against.
@@ -24,7 +26,7 @@
 
 **Prefer a picture?** The [workflow map](docs/developer/workflow.md) shows it in two diagrams:
 **when to start** (from deploying the vibe-modeling app and settling a model in the app, through
-deploying it to a catalog, into this suite's assess → build → validate → document loop) and the
+deploying it to a catalog, into this suite's assess → build → validate → document → accept → govern loop) and the
 **decision tree after the assessment** — how you close the gap between the model and your real
 data before the build.
 
@@ -50,6 +52,8 @@ quadrants below:
 | 2 | `etl-development-framework` | **Build** | Turns the assessment handoff into pipelines: DDL (PK/FK/CHECK/comments/CLUSTER BY), Type-1 MERGE notebooks (or a Lakeflow Declarative Pipeline), a DQ validation notebook, and a DAB job. |
 | 3 | `domain-model-validation` | **Validate** | Proves the load landed as intended (0 FK orphans, 0 dropped rows, no silent nulls), writes per-table narrative + regression notebooks, metadata tables, a scorecard, and a quality dashboard. |
 | 4 | `domain-documentation` | **Document** | Diátaxis docs, a Model Guide notebook, and an auto-generated Genie space so the domain is queryable in natural language the moment it's built. |
+| 5 | `silver-acceptance` | **Accept** | Proves silver means what the business thinks: per-table acceptance notebooks reconcile bronze to silver key by key, probe grain, cutover and per-source logic, and run an expectation-first trace. Findings become plain-language business questions (with options, impact and records to check), the business's own control totals are compared automatically, and each table gets a recorded business sign-off. Includes a readiness one-pager and a business-facing acceptance dashboard. |
+| 6 | `domain-governance` | **Govern** | Publishes the domain to the Discover page: domains and subdomains from the vibe model, governed tags, layer-aware certification (gold on validation; silver per table once accepted and signed off), and concept Pages. Re-runnable to assess live governance and add what's missing. |
 | — | `autonomous-validation` | *(cross-cutting)* | Execution-discipline guidance for running at scale: scratchpad-validate → confirm → persist, batching discipline, human-in-the-loop contract. |
 | — | `domain-sync` | *(steady-state)* | Keeps a built model's artifacts in sync after point updates: change→artifact impact matrix, staleness linter, scoped regeneration. |
 
@@ -79,7 +83,7 @@ Genie Code discovers skills from a **`.assistant/skills/` directory**, at one of
 | **User** | `/Workspace/Users/<you>@databricks.com/.assistant/skills/` | just you |
 | **Workspace** | `/Workspace/.assistant/skills/` | everyone in the workspace |
 
-Install **all six skill folders together** into the location you want — each keeps its own folder,
+Install **all eight core skill folders together** (plus the four clinical standards skills if you use the `clinical_trials` model) into the location you want — each keeps its own folder,
 and its `SKILL.md` + supporting files travel with it. They must stay **siblings in one directory**;
 they cross-reference each other by sibling-relative path (see [Repo layout](#repo-layout) below).
 
@@ -91,6 +95,8 @@ they cross-reference each other by sibling-relative path (see [Repo layout](#rep
 ├── etl-development-framework/
 ├── domain-model-validation/
 ├── domain-documentation/
+├── silver-acceptance/
+├── domain-governance/
 ├── autonomous-validation/
 └── domain-sync/
 ```
@@ -158,17 +164,17 @@ industrial-valve manufacturer) so you can run the loop without any customer data
 ## Repo layout
 
 ```
-skills/                          The six skills, each a folder (SKILL.md + supporting files)
+skills/                          The eight core skills + four clinical standards skills, each a folder (SKILL.md + supporting files)
 templates/conventions.yml        Single config surface (catalogs, naming, thresholds)
 templates/conventions-variants/  Six overlay templates — the etl_type × output_model matrix
 examples/                        Synthetic bronze dataset + fast-loop domain (portable demo)
 docs/developer/                  Diátaxis docs on using the suite
 ```
 
-The six skills live under `skills/` here for tidiness, but they install **flat as siblings** in a
+The skills live under `skills/` here for tidiness, but they install **flat as siblings** in a
 `.assistant/skills/` directory (see [Installing the skills](#installing-the-skills)) — functionally
 identical. Every cross-reference *between* skills is **sibling-relative** (e.g.
-`etl-development-framework/deployment-and-dab.md`), so it resolves in both layouts as long as the six
+`etl-development-framework/deployment-and-dab.md`), so it resolves in both layouts as long as they
 move together and stay siblings. Don't add or strip a `skills/` prefix on those paths; only
 shared-asset references (`templates/…`, `examples/…`) are repo-root-relative.
 
@@ -176,7 +182,7 @@ shared-asset references (`templates/…`, `examples/…`) are repo-root-relative
 
 ## Versioning
 
-The suite versions as **one unit** — the six skills reference each other with sibling-relative
+The suite versions as **one unit** — the skills reference each other with sibling-relative
 paths and hand off through documents, so they ship together. Release history lives in
 [`CHANGELOG.md`](CHANGELOG.md); releases follow [Semantic Versioning](https://semver.org/) driven
 by [Conventional Commits](https://www.conventionalcommits.org/), cut with

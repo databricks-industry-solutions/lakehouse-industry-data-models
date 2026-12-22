@@ -4,6 +4,41 @@ All notable changes to the vibe-model-skills suite are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the suite
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-22
+Synced from vibe-model-skills (PR #53). Adds the **Accept** and **Govern** loop stations. The
+other six core skills and the four clinical standards skills are unchanged.
+
+### Added
+- `silver-acceptance` skill: per-table acceptance notebooks (bronze-to-silver reconciliation, grain / cutover / logic probes, expectation-first trace pack, findings register, recorded decisions)
+- `domain-governance` skill: publish a built domain to Discover (domains, subdomains, governed tags, layer-aware certification, concept Pages)
+- data as-of watermark on every notebook, finding and packet
+- severity, audience, answer options and lookup records on findings
+- record business answers with who, when and where
+- business tie-out against the business's own control totals
+- per-table business sign-off with STALE detection
+- silver certification requires business sign-off by default
+- record reviewer decisions stated in chat
+- one-page readiness view and the readiness query
+- business-facing acceptance dashboard
+- tag the silver acceptance dashboard
+
+### Fixed
+- one entity acceptance status contract; I4 always returns a status
+- let FIX items close and Resolve re-author decided entities
+- one writer per state file so parallel batches don't lose rows
+- A1/A2 account for pipeline filters
+- one Routed_To vocabulary, validated in I3
+- make the shared-root-cause marker matchable
+- read the _gap_registry table, not a nonexistent gap_registry.md
+- certify silver per table from the acceptance status
+- Assessment mode applies the silver layer policy
+- Pages cite acceptance findings by entity Fk; DEFER items become Caveats
+
+### Documentation
+- register silver-acceptance and domain-governance in the suite docs
+- place governance after accept in the loop and read silver-acceptance
+- align references with the new tables and sections
+
 ## [0.5.0] - 2026-10-21
 ### Added
 - multi-hop FK resolution, single-valued FK fan-in check, prior-tier reuse

@@ -22,7 +22,7 @@ Five parts, agent first. The first four are the *system*; the fifth is what the 
 |---|---|---|---|
 | **1** | **The agent** | [`model-agent/`](./model-agent/) | **The core.** An LLM-powered, Databricks-native agent that turns a business description + natural-language "vibes" into a governed Silver-layer model deployed to Unity Catalog. Iterate in plain English; every vibe produces a new, validated, versioned model. |
 | **2** | **The app** | [`model-app/`](./model-app/) | **The graphical front-end to the agent** — a Databricks App that drives the modeling lifecycle: describe a business, generate a base model, refine with natural-language vibes, compare versions, deploy to Unity Catalog — no notebook required. |
-| **3** | **Data Integration Process** | [`model-genie-skills/`](./model-genie-skills/) | The toolchain that takes a generated model and **forms it to a customer's real data** — a phase-gated **assess → build → validate → document** loop, one domain at a time. |
+| **3** | **Data Integration Process** | [`model-genie-skills/`](./model-genie-skills/) | The toolchain that takes a generated model and **forms it to a customer's real data** — a phase-gated **assess → build → validate → document → accept → govern** loop, one domain at a time. |
 | **4** | **The tools** | [`model-viewer/`](./model-viewer/) · [`model-installer/`](./model-installer/) | Lightweight accessories to the app: the **viewer tool** renders any `model.json` as an interactive ER graph; the **model installer tool** deploys any `model.json` into Unity Catalog (optionally with sample data) — a quick way to inspect or deploy a single model without the full app UI. |
 | **5** | **The example models** | [`data-models/`](./data-models/) | **The demonstration.** 40 industries × 2 flavours = 80 models the agent generated, published as browsable reference material. Proof of what the agent does at scale — [jump to the gallery ↓](#the-example-gallery--what-one-agent-produced). |
 
@@ -90,6 +90,8 @@ Handoff between stations happens through **documents, not chat** — discovery r
 | **Build** | `etl-development-framework` | Turns the assessment into pipelines to the customer's naming + engineering standards: DDL (PK/FK/CHECK/comments), Type-1 MERGE notebooks (or a Lakeflow Declarative Pipeline), a DQ validation notebook, and a deployable job. |
 | **Validate** | `domain-model-validation` | Proves the load landed as intended (0 FK orphans, 0 dropped rows, no silent nulls) with per-table narrative + regression notebooks, a scorecard, and a quality dashboard. |
 | **Document** | `domain-documentation` | Diátaxis docs, a Model Guide entry-point notebook, and an auto-generated **Genie space** so the domain is queryable in natural language the moment it's built. |
+| **Accept** | `silver-acceptance` | Business acceptance of silver: reconciles bronze to silver key by key, turns findings into plain-language business questions with options and impact, ties silver out against the business's own report totals, and records a per-table **business sign-off**, with a readiness page and an acceptance dashboard for business users. |
+| **Govern** | `domain-governance` | Publishes the domain to the **Discover** page: domains and subdomains, governed tags, certification (silver once signed off), and concept Pages that ground Genie. |
 
 `autonomous-validation` governs execution discipline throughout (scratchpad-validate → confirm → persist, with a human at each gate), and `domain-sync` keeps a built model's artifacts in sync after point updates.
 
@@ -291,7 +293,7 @@ Twenty-six industries are on `v1`; fourteen have a `v2` produced by a later agen
 ```
 ├── model-agent/          # 1 · The agent — vibe → governed model (the core)
 ├── model-app/            # 2 · The app — Databricks App front-end driving the modeling lifecycle
-├── model-genie-skills/   # 3 · Data Integration Process — form a model onto real data (assess→build→validate→document)
+├── model-genie-skills/   # 3 · Data Integration Process — form a model onto real data (assess→build→validate→document→accept→govern)
 ├── model-viewer/         # 4a · The viewer tool — interactive ER graph viewer (Databricks App)
 ├── model-installer/      # 4b · The model installer tool — deploy any model into Unity Catalog (+ sample data)
 ├── data-models/          # 5 · The example gallery — 40 industries × {ecm, mvm}, the agent's output
