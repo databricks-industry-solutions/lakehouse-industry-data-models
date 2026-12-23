@@ -489,3 +489,57 @@ def test_summary_report_lists_the_55_counters(ns):
     ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="T")
     rep = ns["AIAgent"].get_summary_report()
     assert "v540-messages-structured" in rep and "calls_enforced=1" in rep
+
+
+# ── v540-selective-tag-completeness (T3 A/B: 5.6 PII over-tagging) ───────────
+
+def _requeue_ns(specs):
+    g = {"re": re, "json": json}
+    srcs = _top_level_defs({"_v320_vibe_completeness_requeue", "_v540_is_selective_tag_key"})
+    for _clean, tree in _parsed_cells():
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == "_V540_SELECTIVE_TAG_KEYS"):
+                exec(compile(ast.Module([node], []), "k", "exec"), g)
+    for src in srcs.values():
+        exec(src, g)
+    g["_VREQ_SPECS"] = specs
+    g["_vov285_san"] = lambda s: str(s or "").strip().lower()
+    g["_vreq_spec_fqn"] = lambda t: ".".join(x for x in (t.get("domain"), t.get("product"), t.get("column")) if x)
+    g["_vreq_spec_mv_shortfalls"] = lambda root: []
+    return g
+
+
+def _loyalty_model():
+    cols = [{"name": n, "tags": t} for n, t in (("email_address", "classification=confidential PII,pii=true"),
+                                                 ("points_balance", ""), ("partner_settlement_amount", ""))]
+    return {"model": {"domains": [{"name": "loyalty", "products": [{"name": "membership", "attributes": cols}]}]}}
+
+
+def _spec(tags):
+    return {"interpretable": True, "kind": "model", "action": "set_fields", "breadth": "set",
+            "targets": [{"domain": "loyalty", "product": "", "column": ""}], "fields": [("attributes", "tags")], "tags": tags}
+
+
+def test_selective_pii_tag_is_not_pushed_onto_every_column():
+    g = _requeue_ns({"VREQ-003": _spec([{"key": "pii", "value": "true"}])})
+    wv, log = {}, _Log()
+    assert g["_v320_vibe_completeness_requeue"](_loyalty_model(), wv, log) == 0
+    assert not wv.get("_unfulfilled_for_next_vibe")
+    assert any("v540-selective-tag-completeness FIRED" in m and "VREQ-003:pii" in m for _l, m in log.lines)
+
+
+def test_coverage_tags_like_classification_are_still_queued():
+    g = _requeue_ns({"VREQ-003": _spec([{"key": "classification", "value": "confidential PII"}, {"key": "pii", "value": "true"}])})
+    wv = {}
+    assert g["_v320_vibe_completeness_requeue"](_loyalty_model(), wv, _Log()) == 1
+    ids = [q["id"] for q in wv["_unfulfilled_for_next_vibe"]]
+    assert ids == ["COMPLETENESS-TAG-classification-column"]
+
+
+def test_selective_key_detection():
+    g = _requeue_ns({})
+    yes = ("pii", "PII", "phi", "sensitive", "contains_pii", "pii_category", "customer_pii")
+    no = ("classification", "domain", "owner", "retention", "business_glossary_term")
+    assert all(g["_v540_is_selective_tag_key"](k) for k in yes)
+    assert not any(g["_v540_is_selective_tag_key"](k) for k in no)
