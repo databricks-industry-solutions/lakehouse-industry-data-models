@@ -543,3 +543,61 @@ def test_selective_key_detection():
     no = ("classification", "domain", "owner", "retention", "business_glossary_term")
     assert all(g["_v540_is_selective_tag_key"](k) for k in yes)
     assert not any(g["_v540_is_selective_tag_key"](k) for k in no)
+
+
+# ── v540-selffixer-tag-rules (T3: 5.6 SelfFixer tagged amounts/rates/ids as PII) ──
+
+def _selffixer_with_rules():
+    from test_v365_selffixer_aiquery_route import _extract_class
+    g = {"_SELFFIXER_PROMPT": "__REQ_ID__|__REQ_TEXT__|__REQ_EVIDENCE__", "_SELFFIXER_RESPONSE_SCHEMA": {},
+         "_sf_json": json, "_sf_re": re, "re": re}
+    for _clean, tree in _parsed_cells():
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id in ("_V540_SELFFIXER_TAG_REQ_RE", "_V540_SELFFIXER_TAG_RULES")):
+                exec(compile(ast.Module([node], []), "k", "exec"), g)
+    assert "_V540_SELFFIXER_TAG_RULES" in g and "_V540_SELFFIXER_TAG_REQ_RE" in g
+    exec(_extract_class("SelfFixer"), g)
+    return g
+
+
+class _PromptAgent:
+    def __init__(self):
+        self.prompts = []
+        self._models_lookup = {}
+
+    def _select_model_for_requirement(self, t, s, skip_broken=True):
+        return {"llm_endpoint_name": "system.ai.claude-opus-5-6"}
+
+    def _v207_call_llm_spark_free(self, model=None, prompt=None, **kw):
+        self.prompts.append(prompt)
+        return '{"mutator_src": "model", "verifier_src": "True", "rationale": "ok"}'
+
+
+@pytest.mark.parametrize("req_id,req_text", [
+    ("COMPLETENESS-TAG-classification-column", "Set the tag 'classification' on every column of loyalty"),
+    ("VREQ-004", "In the loyalty domain, classify every attribute that holds member contact details as confidential PII."),
+    ("VREQ-009", "Mark sensitive health data columns"),
+])
+def test_tag_requirements_get_the_personal_data_rules(req_id, req_text):
+    g = _selffixer_with_rules()
+    agent, log = _PromptAgent(), _Log()
+    g["SelfFixer"](agent, log)._call_opus(req_id, req_text, "evidence", "digest")
+    p = agent.prompts[0]
+    assert "PERSONAL-DATA TAG RULES" in p and "NEVER give a personal-data tag to monetary amounts" in p
+    assert "lowest" in p and "never use the requirement's PII value as the default" in p
+    assert any("v540-selffixer-tag-rules FIRED" in m for _l, m in log.lines)
+
+
+def test_non_tag_requirements_do_not_get_the_rules():
+    g = _selffixer_with_rules()
+    agent = _PromptAgent()
+    g["SelfFixer"](agent, _Log())._call_opus("VREQ-001", "In the loyalty domain, add a product points_expiration_event.", "e", "d")
+    assert "PERSONAL-DATA TAG RULES" not in agent.prompts[0]
+
+
+def test_tag_rules_are_industry_neutral():
+    """CLAUDE.md 8.5: no business/industry-specific rules."""
+    rules = _selffixer_with_rules()["_V540_SELFFIXER_TAG_RULES"].lower()
+    for word in ("loyalty", "airline", "member", "flight", "patient", "retail", "bank"):
+        assert word not in rules, word
