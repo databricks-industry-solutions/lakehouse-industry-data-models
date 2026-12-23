@@ -601,3 +601,69 @@ def test_tag_rules_are_industry_neutral():
     rules = _selffixer_with_rules()["_V540_SELFFIXER_TAG_RULES"].lower()
     for word in ("loyalty", "airline", "member", "flight", "patient", "retail", "bank"):
         assert word not in rules, word
+
+
+# ── refusals (T4, 2026-12-23) ─────────────────────────────────────────────────
+# Claude 5.6 declined every strict-output NORMALIZATION_INTEGRITY_CHECK call (HTTP 200,
+# stop_reason=refusal, stop_details.category=reasoning_extraction, no text). The same prompt with
+# the schema as instructions completed 7/7 with valid JSON. The empty replies counted as model
+# failures, and after 3 the agent demoted Opus 5.6 for the rest of the task.
+
+REFUSAL = ("", "refusal", {"stop_details": {"type": "refusal", "category": "reasoning_extraction"}})
+
+
+def test_post_keeps_the_refusal_category(ns):
+    _client(ns, {"content": [], "stop_reason": "refusal", "usage": {"output_tokens": 0},
+                 "stop_details": {"type": "refusal", "category": "reasoning_extraction"}})
+    text, stop, usage = ns["_v540_messages_post"]("m", "P", 100, 60, SCHEMA, True)
+    assert (text, stop) == ("", "refusal")
+    assert usage["stop_details"]["category"] == "reasoning_extraction" and usage["output_tokens"] == 0
+
+
+def test_refusal_under_strict_output_retries_prompt_only_and_remembers(ns):
+    calls = _fake_post(ns, [REFUSAL, ('{"answer": "po", "kind": "a"}', "end_turn", {})])
+    log = _Log()
+    out = ns["_v540_structured_call"](log, "m", "P", SCHEMA, 1000, 60, prompt_name="NORM")
+    assert json.loads(out)["answer"] == "po"
+    assert [c["enforce"] for c in calls] == [True, False]
+    assert calls[1]["prompt"] == "P", "the retry is the same prompt, not a schema repair"
+    stats, unenf = ns["_v540_stats_snapshot"]()
+    assert stats["refused"] == 1 and stats.get("check_failed", 0) == 0
+    assert any(k.startswith("NORM#") and "reasoning_extraction" in v for k, v in unenf.items())
+    assert any("v540-refusal-prompt-only FIRED" in m for _, m in log.lines)
+    calls2 = _fake_post(ns, [('{"answer": "po", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="NORM")
+    assert [c["enforce"] for c in calls2] == [False], "no second strict attempt for a refused schema"
+
+
+def test_refusal_prompt_only_too_is_handed_to_fallback_without_trigger_words(ns):
+    calls = _fake_post(ns, [REFUSAL])
+    with pytest.raises(ValueError) as ei:
+        ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="NORM")
+    assert len(calls) == 2
+    msg = str(ei.value).lower()
+    assert "declined" in msg and "refusal" in msg
+    for w in ("context", "token", "too large", "too long", "exceeds"):
+        assert w not in msg, w
+
+
+def test_refused_calls_fall_back_per_call_and_never_demote_the_model(ns):
+    """3 refusals used to demote Opus 5.6 for the rest of the task (T4 ECM)."""
+    _fake_post(ns, [REFUSAL])
+    ns["sql_reply"] = '{"answer": "opus5", "kind": "a"}'
+    agent = _agent(ns)
+    A = ns["AIAgent"]
+    for _ in range(4):
+        out = agent._call_ai_query_impl("P_THINK", "hello", SCHEMA, "normalization_check_x")
+        assert json.loads(out)["answer"] == "opus5"
+    assert "system.ai.claude-opus-5-6" not in A._demoted_models
+    assert A._cumulative_failures.get("system.ai.claude-opus-5-6", 0) == 0
+    assert agent._get_model_config_for_prompt("P_THINK")["llm_endpoint_name"] == "system.ai.claude-opus-5-6"
+
+
+def test_other_failures_still_count_toward_demotion(ns):
+    _fake_post(ns, [('{"kind": "a"}', "end_turn", {})])
+    ns["sql_reply"] = '{"answer": "opus5", "kind": "a"}'
+    agent = _agent(ns)
+    agent._call_ai_query_impl("P_THINK", "hello", SCHEMA, "s")
+    assert ns["AIAgent"]._cumulative_failures["system.ai.claude-opus-5-6"] == 1
