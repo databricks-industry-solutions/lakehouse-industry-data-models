@@ -667,3 +667,60 @@ def test_other_failures_still_count_toward_demotion(ns):
     agent = _agent(ns)
     agent._call_ai_query_impl("P_THINK", "hello", SCHEMA, "s")
     assert ns["AIAgent"]._cumulative_failures["system.ai.claude-opus-5-6"] == 1
+
+
+# ── rate limiting (T4b, 2026-12-23) ───────────────────────────────────────────
+# During parallel attribute enrichment ~30% of Sonnet 5.6 calls got HTTP 429. When 429s outlast the
+# SDK's 5-minute retry window it raises a plain TimeoutError from TooManyRequests; the agent
+# counted those as model timeouts and after 3 demoted Sonnet 5.6 to Sonnet 5 for the rest of the task.
+
+class TooManyRequests(Exception):
+    status_code = 429
+
+
+def _sdk_exhausted_429():
+    try:
+        try:
+            raise TooManyRequests("REQUEST_LIMIT_EXCEEDED: rate limit")
+        except TooManyRequests as inner:
+            raise TimeoutError("Timed out after 0:05:00") from inner
+    except TimeoutError as e:
+        return e
+
+
+def test_rate_limit_is_found_under_the_sdk_timeout(ns):
+    assert ns["_v540_is_rate_limited"](_sdk_exhausted_429())
+    assert not ns["_v540_is_rate_limited"](TimeoutError("Timed out after 0:05:00"))
+    assert not ns["_v540_is_rate_limited"](RuntimeError("503 Service Unavailable"))
+
+
+def test_post_turns_an_exhausted_429_into_a_rate_limit_error_not_a_timeout(ns):
+    class _Api:
+        def do(self, *a, **k):
+            raise _sdk_exhausted_429()
+    ns["_v540_client"] = lambda t: type("C", (), {"api_client": _Api()})()
+    with pytest.raises(RuntimeError, match=r"\[v540\] rate limited") as ei:
+        ns["_v540_messages_post"]("m", "P", 100, 60, SCHEMA, True)
+    assert not isinstance(ei.value, TimeoutError)
+    for w in ("context", "token", "too large", "too long", "exceeds"):
+        assert w not in str(ei.value).lower(), w
+    assert ns["_v540_stats_snapshot"]()[0]["rate_limited"] == 1
+
+
+def test_rate_limited_calls_retry_the_same_model_and_never_demote(ns):
+    sleeps = []
+    ns["time"] = type("T", (), {"sleep": staticmethod(sleeps.append), "time": staticmethod(time.time)})
+    calls = _fake_post(ns, [RuntimeError("[v540] rate limited (HTTP 429) after the SDK's retries (TimeoutError)"),
+                            ('{"answer": "same-model", "kind": "a"}', "end_turn", {})])
+    agent = _agent(ns)
+    A = ns["AIAgent"]
+    out = agent._call_ai_query_impl("P_THINK", "hello", SCHEMA, "attributes: x")
+    assert json.loads(out)["answer"] == "same-model"
+    assert [c["model"] for c in calls] == ["system.ai.claude-opus-5-6"] * 2 and len(sleeps) == 1 and sleeps[0] >= 15
+    for _ in range(4):
+        _fake_post(ns, [RuntimeError("[v540] rate limited (HTTP 429) after the SDK's retries (TimeoutError)")])
+        ns["sql_reply"] = '{"answer": "opus5", "kind": "a"}'
+        assert json.loads(agent._call_ai_query_impl("P_THINK", "hello", SCHEMA, "s"))["answer"] == "opus5"
+    assert "system.ai.claude-opus-5-6" not in A._demoted_models
+    assert A._cumulative_failures.get("system.ai.claude-opus-5-6", 0) == 0
+    assert agent._get_model_config_for_prompt("P_THINK")["llm_endpoint_name"] == "system.ai.claude-opus-5-6"
