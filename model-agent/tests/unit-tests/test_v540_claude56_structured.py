@@ -1,0 +1,433 @@
+"""Behavioral tests for v5.4.0 alias=v540-messages-structured (Claude Opus/Sonnet 5.6; same rule as 5.5).
+
+ROOT CAUSE: FMAPI implements Chat-Completions `response_format` and ai_query `responseFormat`
+as forced tool use, which Claude 5.5 and 5.6 reject ("Structured output is not supported for this
+model because its translation requires forced tool use"). Every schema-bound agent call
+(about 50 sites, all funnelled through AIAgent._call_ai_query_impl and
+_v207_call_llm_spark_free) therefore fails on 5.5+.
+
+THE FIX: models flagged "structured_output": "messages" send schema-bound calls to the governed
+Anthropic Messages route with output_config.format (schema normalized to the strict subset; the
+schemas the grammar cannot take go prompt-only). Every reply is checked against the ORIGINAL
+schema; one repair attempt, then ValueError so the existing cascade falls back to Opus 5 /
+Sonnet 5 on responseFormat.
+
+These tests exec the REAL cell 88 (AIAgent + helpers) with a fake Spark and a fake Messages
+route. The live schema limits (24 optional fields, open maps) are from the T1 sweep of all 64
+agent response schemas on 2026-12-23 (57 compiled, 7 refused).
+"""
+import ast
+import functools
+import json
+import random
+import re
+import threading
+import time
+from collections import defaultdict
+
+import pytest
+
+from notebook_source_util import NOTEBOOK_PATH, cell_containing
+
+_NB = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+_C88 = compile(cell_containing("def _v540_structured_call("), "c88", "exec")
+
+
+def _code_cells():
+    for c in _NB["cells"]:
+        if c.get("cell_type") == "code":
+            yield "".join(c["source"])
+
+
+@functools.lru_cache(maxsize=None)
+def _parsed_cells():
+    out = []
+    for src in _code_cells():
+        clean = "\n".join("" if l.lstrip().startswith(("%", "!")) else l for l in src.splitlines())
+        try:
+            out.append((clean, ast.parse(clean)))
+        except SyntaxError:
+            continue
+    return out
+
+
+def _top_level_defs(names):
+    """Source of named top-level functions anywhere in the notebook."""
+    names = frozenset(names)
+    out = {}
+    for clean, tree in _parsed_cells():
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in names and node.name not in out:
+                out[node.name] = ast.get_source_segment(clean, node)
+    return out
+
+
+class _Log:
+    def __init__(self):
+        self.lines = []
+
+    def _rec(self, lvl, msg, *a):
+        self.lines.append((lvl, msg % a if a else msg))
+
+    def info(self, m, *a): self._rec("info", m, *a)
+    def warning(self, m, *a): self._rec("warning", m, *a)
+    def error(self, m, *a): self._rec("error", m, *a)
+    def debug(self, m, *a): self._rec("debug", m, *a)
+
+
+class _Row:
+    def __init__(self, v):
+        self.ai_response = v
+
+
+@pytest.fixture
+def ns():
+    """Fresh exec of cell 88 (class state + v540 caches reset per test)."""
+    g = {"__name__": "nb88", "json": json, "threading": threading, "re": re, "time": time,
+         "random": random, "defaultdict": defaultdict}
+    for name, src in _top_level_defs({"_model_cfg_key", "replace_single_quote", "_sql_string_escape"}).items():
+        exec(src, g)
+    g.setdefault("_MODEL_ENDPOINT_PREFIXES", ("system.ai.", "databricks-"))
+    g["_DEFAULT_LLM_ENDPOINT"] = "system.ai.claude-sonnet-5-6"
+    g["_apply_vibe_scope_to_prompt"] = lambda p, **k: p
+    g["_is_model_enabled"] = lambda m: bool((m or {}).get("enabled", True))
+    g["_normalize_model_size"] = lambda s: str(s or "small").lower()
+    g["_v466_coerce_llm_obj"] = lambda o, site=None: o
+    g["sql_log"] = []
+
+    def _exec_sql(spark, sql, logger, timeout_seconds=None):
+        g["sql_log"].append(sql)
+        return [_Row(g.get("sql_reply", '{"answer": "from-ai_query"}'))]
+    g["execute_sql_with_timeout"] = _exec_sql
+    exec(_C88, g)
+    return g
+
+
+def _roster():
+    src = cell_containing('"llm_endpoint_name": "system.ai.claude-opus-5-6"')
+    i = src.index("TECHNICAL_CONTEXT = {")
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "TECHNICAL_CONTEXT":
+            return ast.literal_eval(node.value)["models"]
+    raise AssertionError(i)
+
+
+def _fake_post(ns, replies):
+    """Replace the Messages POST with a scripted sequence; records every call."""
+    calls = []
+
+    def post(model, prompt, max_tokens, timeout_seconds, schema=None, enforce=True):
+        calls.append({"model": model, "prompt": prompt, "enforce": enforce, "schema": schema})
+        r = replies[min(len(calls), len(replies)) - 1]
+        if isinstance(r, Exception):
+            raise r
+        return r
+    ns["_v540_messages_post"] = post
+    return calls
+
+
+SCHEMA = {"type": "object",
+          "properties": {"answer": {"type": "string"},
+                         "score": {"type": "integer", "minimum": 0, "maximum": 100},
+                         "kind": {"type": "string", "enum": ["a", "b"]}},
+          "required": ["answer", "kind"]}
+
+
+# ── roster ────────────────────────────────────────────────────────────────────
+
+def test_roster_prefers_55_and_keeps_opus5_sonnet5_as_same_tier_fallbacks():
+    by = {m["name"]: m for m in _roster()}
+    assert by["claude-opus-5-6"]["structured_output"] == "messages"
+    assert by["claude-sonnet-5-6"]["structured_output"] == "messages"
+    assert by["claude-opus-5-6"]["order"] < by["claude-opus-5"]["order"]
+    assert by["claude-sonnet-5-6"]["order"] < by["claude-sonnet-5"]["order"]
+    for n in ("claude-opus-5-6", "claude-opus-5"):
+        assert (by[n]["type"], by[n]["size"]) == ("thinker", "large")
+    for n in ("claude-sonnet-5-6", "claude-sonnet-5"):
+        assert (by[n]["type"], by[n]["size"]) == ("worker", "large")
+    # 5.5+ rejects temperature ("`temperature` is deprecated for this model", live 2026-12-23)
+    assert by["claude-opus-5-6"]["temperature_supported"] is False
+    assert by["claude-sonnet-5-6"]["temperature_supported"] is False
+    # fallbacks keep responseFormat (no structured_output flag)
+    assert "structured_output" not in by["claude-opus-5"]
+    assert "structured_output" not in by["claude-sonnet-5"]
+
+
+# ── schema normalization + precheck ──────────────────────────────────────────
+
+def test_normalize_closes_every_object_and_moves_range_keywords(ns):
+    s = {"properties": {"a": {"type": "object", "properties": {"x": {"type": "number", "minimum": 0}}},
+                        "l": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}}}}
+    n = ns["_v540_normalize_schema"](s)
+    assert n["type"] == "object" and n["additionalProperties"] is False
+    assert n["properties"]["a"]["additionalProperties"] is False
+    assert "minimum" not in n["properties"]["a"]["properties"]["x"]
+    assert "minimum=0" in n["properties"]["a"]["properties"]["x"]["description"]
+    assert n["properties"]["l"]["minItems"] == 1 and "maxItems" not in n["properties"]["l"]
+    assert "minimum" in s["properties"]["a"]["properties"]["x"], "original schema must stay untouched"
+
+
+def test_precheck_flags_open_maps_only(ns):
+    pre = ns["_v540_precheck"]
+    assert pre(SCHEMA) is None
+    assert "open map" in pre({"type": "object", "additionalProperties": True})
+    assert "open map" in pre({"type": "object", "properties": {"m": {"type": "object", "additionalProperties": {"type": "number"}}}})
+    # 5.5's 24-optional cap is model-specific (5.6 has none): left to the call-time refusal catch
+    many = {"type": "object", "properties": {f"f{i}": {"type": "string"} for i in range(40)}}
+    assert pre(many) is None
+
+
+def test_precheck_counts_match_the_live_api_on_real_agent_schemas(ns):
+    """T1 on 5.6 (2026-12-23): 62/64 compiled; only the two open-map schemas were refused."""
+    # Evaluate schema literals in notebook order, with the helper defs + UPPER constants they
+    # reference (wrap_schema_with_honesty, *_BASE schemas, ...) defined as they appear.
+    g = {}
+    found = {}
+    for clean, tree in _parsed_cells():
+        for node in tree.body:
+            is_const = (isinstance(node, ast.Assign) and len(node.targets) == 1
+                        and isinstance(node.targets[0], ast.Name) and node.targets[0].id.isupper())
+            if isinstance(node, ast.FunctionDef) or is_const:
+                try:
+                    exec(compile(ast.Module([node], []), "d", "exec"), g)
+                except Exception:
+                    pass
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id.endswith("_SCHEMA")):
+                try:
+                    found[node.targets[0].id] = eval(compile(ast.Expression(node.value), "s", "eval"), g)
+                except Exception:
+                    pass
+    pre = ns["_v540_precheck"]
+    for compiled_on_56 in ("AI_MODEL_ARCHITECT_REVIEW_SCHEMA", "AI_CLASSIFY_VIBE_INTENT_SCHEMA",
+                           "AI_BUSINESS_CONTEXT_SCHEMA", "AI_FK_SEMANTIC_GATE_SCHEMA", "QA_ESTIMATE_ROWS_SCHEMA"):
+        assert pre(found[compiled_on_56]) is None, compiled_on_56
+    for refused in ("AI_DOMAIN_ARCHITECT_REVIEW_SCHEMA", "SAMPLE_POOL_RESPONSE_SCHEMA"):
+        assert "open map" in pre(found[refused]), refused
+
+
+# ── reply checker ─────────────────────────────────────────────────────────────
+
+def test_check_separates_structural_misses_from_range_notes(ns):
+    chk = ns["_v540_check"]
+    assert chk({"answer": "x", "kind": "a", "score": 5}, SCHEMA) == ([], [])
+    hard, soft = chk({"answer": "x", "kind": "a", "score": 150}, SCHEMA)
+    assert not hard and "maximum" in soft[0]
+    hard, _ = chk({"answer": None, "kind": "z"}, SCHEMA)
+    assert any("expected string" in h for h in hard) and any("enum" in h for h in hard)
+    hard, _ = chk({"kind": "a"}, SCHEMA)
+    assert hard == ["$: missing required 'answer'"]
+    assert chk(True, {"type": "integer"})[0], "bool is not an integer"
+    assert not chk(None, {"anyOf": [{"type": "string"}, {"type": "null"}]})[0]
+
+
+# ── structured call: enforce / repair / fallback hand-off ─────────────────────
+
+def test_good_enforced_reply_returns_json(ns):
+    calls = _fake_post(ns, [('{"answer": "ok", "kind": "a"}', "end_turn", {})])
+    out = ns["_v540_structured_call"](_Log(), "system.ai.claude-opus-5-6", "P", SCHEMA, 1000, 60, prompt_name="T")
+    assert json.loads(out) == {"answer": "ok", "kind": "a"}
+    assert len(calls) == 1 and calls[0]["enforce"] is True
+    assert ns["_v540_stats_snapshot"]()[0]["calls_enforced"] == 1
+
+
+def test_structural_miss_gets_one_repair_with_the_error_in_the_prompt(ns):
+    calls = _fake_post(ns, [('{"kind": "a"}', "end_turn", {}), ('{"answer": "fixed", "kind": "b"}', "end_turn", {})])
+    out = ns["_v540_structured_call"](_Log(), "m", "ORIGINAL", SCHEMA, 1000, 60, prompt_name="T")
+    assert json.loads(out)["answer"] == "fixed"
+    assert calls[1]["prompt"].startswith("ORIGINAL") and "REJECTED" in calls[1]["prompt"]
+    assert "missing required 'answer'" in calls[1]["prompt"]
+    assert ns["_v540_stats_snapshot"]()[0]["repaired"] == 1
+
+
+def test_two_misses_raise_without_context_size_trigger_words(ns):
+    _fake_post(ns, [('{"tokens_used": 1, "kind": "a"}', "end_turn", {})])
+    with pytest.raises(ValueError) as ei:
+        ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="T")
+    msg = str(ei.value).lower()
+    # _call_ai_query_impl re-raises any message with these words as a context-size error and
+    # would skip the fallback cascade.
+    for w in ("context", "token", "too large", "too long", "exceeds"):
+        assert w not in msg, w
+    assert ns["_v540_stats_snapshot"]()[0]["handed_to_fallback"] == 1
+
+
+def test_cut_off_reply_is_handed_to_fallback_without_a_pointless_repair(ns):
+    calls = _fake_post(ns, [('{"answer": "par', "max_tokens", {})])
+    with pytest.raises(ValueError, match="cut off"):
+        ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="T")
+    assert len(calls) == 1
+
+
+def test_api_compile_refusal_switches_that_schema_to_prompt_only_and_remembers(ns):
+    err = RuntimeError('BAD_REQUEST {"message":"compilation exceeded limits: Schema is too complex."}')
+    calls = _fake_post(ns, [err, ('{"answer": "p", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="BIG")
+    assert [c["enforce"] for c in calls] == [True, False]
+    calls2 = _fake_post(ns, [('{"answer": "p", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="BIG")
+    assert calls2[0]["enforce"] is False
+    assert any(k.startswith("BIG#") and k.endswith("@m") for k in ns["_v540_stats_snapshot"]()[1])
+    # a refusal on one model does not downgrade the same schema on another model
+    calls3 = _fake_post(ns, [('{"answer": "p", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "other-model", "P", SCHEMA, 1000, 60, prompt_name="BIG")
+    assert calls3[0]["enforce"] is True
+
+
+def test_prompt_only_decision_is_per_schema_not_per_prompt_name(ns):
+    """One prompt name can carry different schemas; refusing one must not downgrade the other."""
+    open_map = {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": True}}}
+    _fake_post(ns, [('{"m": {}}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", open_map, 1000, 60, prompt_name="SHARED")
+    calls = _fake_post(ns, [('{"answer": "x", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="SHARED")
+    assert calls[0]["enforce"] is True
+
+
+def test_other_http_errors_propagate_to_the_cascade(ns):
+    _fake_post(ns, [RuntimeError("503 Service Unavailable")])
+    with pytest.raises(RuntimeError, match="503"):
+        ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="T")
+
+
+def test_precheck_failure_goes_prompt_only_and_tolerates_a_fence(ns):
+    open_map = {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": {"type": "number"}}},
+                "required": ["m"]}
+    calls = _fake_post(ns, [('```json\n{"m": {"x": 1}}\n```', "end_turn", {})])
+    out = ns["_v540_structured_call"](_Log(), "m", "P", open_map, 1000, 60, prompt_name="OPEN")
+    assert json.loads(out) == {"m": {"x": 1}} and calls[0]["enforce"] is False
+
+
+# ── Messages POST body + reply parsing ───────────────────────────────────────
+
+class _FakeApi:
+    def __init__(self, resp):
+        self.resp, self.calls = resp, []
+
+    def do(self, method, path, body=None, headers=None):
+        self.calls.append((method, path, body, headers))
+        return self.resp
+
+
+def _client(ns, resp):
+    api = _FakeApi(resp)
+    ns["_v540_client"] = lambda t: type("WC", (), {"api_client": api})()
+    return api
+
+
+def test_post_body_uses_output_config_and_skips_thinking_blocks(ns):
+    api = _client(ns, {"content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": '{"a":1}'}],
+                       "stop_reason": "end_turn", "usage": {"output_tokens": 3}})
+    text, stop, usage = ns["_v540_messages_post"]("system.ai.claude-opus-5-6", "P", 128000, 60, SCHEMA, True)
+    method, path, body, headers = api.calls[0]
+    assert (method, path) == ("POST", "/ai-gateway/anthropic/v1/messages")
+    assert body["model"] == "system.ai.claude-opus-5-6" and body["max_tokens"] == 128000
+    assert "temperature" not in body
+    sent = body["output_config"]["format"]
+    assert sent["type"] == "json_schema" and sent["schema"]["additionalProperties"] is False
+    assert body["messages"] == [{"role": "user", "content": "P"}]
+    assert (text, stop) == ('{"a":1}', "end_turn")
+
+
+def test_post_prompt_only_mode_puts_the_schema_in_the_prompt(ns):
+    api = _client(ns, {"content": [{"type": "text", "text": "{}"}], "stop_reason": "end_turn"})
+    ns["_v540_messages_post"]("m", "P", 100, 60, SCHEMA, False)
+    body = api.calls[0][2]
+    assert "output_config" not in body
+    assert body["messages"][0]["content"].startswith("P") and '"enum":["a","b"]' in body["messages"][0]["content"]
+
+
+def test_client_sets_timeout_through_config_when_workspaceclient_lacks_the_kwarg(ns, monkeypatch):
+    """Live T2 run 383120847596348: serverless WorkspaceClient() rejected http_timeout_seconds."""
+    import sys
+    import types
+    seen = {}
+
+    class Config:
+        def __init__(self, **kw):
+            seen["config_kw"] = kw
+
+    class WorkspaceClient:
+        def __init__(self, *, config=None):  # no http_timeout_seconds kwarg, like serverless
+            seen["config"] = config
+    sdk = types.ModuleType("databricks.sdk")
+    sdk.WorkspaceClient = WorkspaceClient
+    core = types.ModuleType("databricks.sdk.core")
+    core.Config = Config
+    monkeypatch.setitem(sys.modules, "databricks", types.ModuleType("databricks"))
+    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk)
+    monkeypatch.setitem(sys.modules, "databricks.sdk.core", core)
+    wc = ns["_v540_client"](240)
+    assert isinstance(wc, WorkspaceClient) and seen["config_kw"] == {"http_timeout_seconds": 240}
+    assert ns["_v540_client"](240) is wc, "one client per timeout"
+
+
+# ── routing inside the REAL AIAgent._call_ai_query_impl ───────────────────────
+
+def _agent(ns):
+    A = ns["AIAgent"]
+    roster = _roster()
+    agent = A.__new__(A)
+    agent.logger = _Log()
+    agent.spark = object()
+    agent.system_config = {"AI_QUERY_TIMEOUT_SECONDS": 60, "MAX_RETRIES": 3}
+    agent._models_lookup = {m["name"]: m for m in roster}
+    agent._prompt_model_requirements = {"P_THINK": {"type": "thinker", "size": "large"}}
+    agent._prompt_model_mapping = {}
+    agent._prompt_settings = {}
+    agent._default_model_config = {}
+    agent._manager = ns["AIAgentManager"](max_concurrent_ai_calls=2)
+    agent._fallback_chain = agent._build_fallback_chain()
+    agent._inject_user_vibe_block = lambda p, prompt_name=None: p
+    agent._try_extract_honesty_for_direct_call = lambda *a, **k: None
+    return agent
+
+
+def test_schema_call_on_opus56_uses_messages_not_ai_query(ns):
+    calls = _fake_post(ns, [('{"answer": "m", "kind": "a"}', "end_turn", {})])
+    out = _agent(ns)._call_ai_query_impl("P_THINK", "hello", SCHEMA, "step")
+    assert json.loads(out)["answer"] == "m"
+    assert calls[0]["model"] == "system.ai.claude-opus-5-6"
+    assert ns["sql_log"] == []
+
+
+def test_failed_55_reply_falls_back_to_opus5_on_responseformat(ns):
+    _fake_post(ns, [('{"kind": "a"}', "end_turn", {})])
+    ns["sql_reply"] = '{"answer": "opus5", "kind": "a"}'
+    out = _agent(ns)._call_ai_query_impl("P_THINK", "hello", SCHEMA, "step")
+    assert json.loads(out)["answer"] == "opus5"
+    assert len(ns["sql_log"]) == 1
+    sql = ns["sql_log"][0]
+    assert "ai_query('system.ai.claude-opus-5'," in sql and "responseFormat" in sql
+
+
+def test_unstructured_call_on_opus56_stays_on_ai_query_without_temperature(ns):
+    calls = _fake_post(ns, [])
+    ns["sql_reply"] = "plain text"
+    out = _agent(ns)._call_ai_query_impl("P_THINK", "hello", None, "step")
+    assert out == "plain text" and calls == []
+    sql = ns["sql_log"][0]
+    assert "ai_query('system.ai.claude-opus-5-6'," in sql
+    assert "responseFormat" not in sql and "temperature" not in sql
+
+
+def test_spark_free_http_path_routes_schema_calls_through_messages(ns, monkeypatch):
+    import sys
+    import types
+    sdk = types.ModuleType("databricks.sdk")
+    sdk.WorkspaceClient = object  # imported at the top of the method; unused on the v540 branch
+    monkeypatch.setitem(sys.modules, "databricks", types.ModuleType("databricks"))
+    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk)
+    calls = _fake_post(ns, [('{"answer": "h", "kind": "b"}', "end_turn", {})])
+    out = _agent(ns)._v207_call_llm_spark_free(model="system.ai.claude-sonnet-5-6", prompt="hi",
+                                              response_schema=SCHEMA, max_tokens=4000, prompt_name="X", step_name="s")
+    assert json.loads(out)["kind"] == "b" and calls[0]["model"] == "system.ai.claude-sonnet-5-6"
+
+
+def test_summary_report_lists_the_55_counters(ns):
+    _fake_post(ns, [('{"answer": "ok", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="T")
+    rep = ns["AIAgent"].get_summary_report()
+    assert "v540-messages-structured" in rep and "calls_enforced=1" in rep
