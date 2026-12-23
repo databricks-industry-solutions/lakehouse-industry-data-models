@@ -118,7 +118,7 @@ def _fake_post(ns, replies):
     calls = []
 
     def post(model, prompt, max_tokens, timeout_seconds, schema=None, enforce=True):
-        calls.append({"model": model, "prompt": prompt, "enforce": enforce, "schema": schema})
+        calls.append({"model": model, "prompt": prompt, "enforce": enforce, "schema": schema, "max_tokens": max_tokens})
         r = replies[min(len(calls), len(replies)) - 1]
         if isinstance(r, Exception):
             raise r
@@ -168,6 +168,15 @@ def test_normalize_closes_every_object_and_moves_range_keywords(ns):
     assert "minimum" in s["properties"]["a"]["properties"]["x"], "original schema must stay untouched"
 
 
+def test_precheck_flags_free_form_objects(ns):
+    """{"type": "object"} with no properties: closing it forces {} (T3: metric-view format/window lost)."""
+    pre = ns["_v540_precheck"]
+    s = {"type": "object", "properties": {"mv": {"type": "array", "items": {"type": "object", "properties": {
+        "format": {"type": "object"}}}}}}
+    assert "free-form object" in pre(s)
+    assert pre({"type": "object", "properties": {"x": {"type": "object", "additionalProperties": False}}}) is None
+
+
 def test_precheck_flags_open_maps_only(ns):
     pre = ns["_v540_precheck"]
     assert pre(SCHEMA) is None
@@ -201,11 +210,13 @@ def test_precheck_counts_match_the_live_api_on_real_agent_schemas(ns):
                 except Exception:
                     pass
     pre = ns["_v540_precheck"]
-    for compiled_on_56 in ("AI_MODEL_ARCHITECT_REVIEW_SCHEMA", "AI_CLASSIFY_VIBE_INTENT_SCHEMA",
-                           "AI_BUSINESS_CONTEXT_SCHEMA", "AI_FK_SEMANTIC_GATE_SCHEMA", "QA_ESTIMATE_ROWS_SCHEMA"):
+    for compiled_on_56 in ("AI_FK_SEMANTIC_GATE_SCHEMA", "QA_ESTIMATE_ROWS_SCHEMA", "AI_CLASSIFY_VIBE_INTENT_SCHEMA",
+                           "AI_BUSINESS_CONTEXT_SCHEMA"):
         assert pre(found[compiled_on_56]) is None, compiled_on_56
-    for refused in ("AI_DOMAIN_ARCHITECT_REVIEW_SCHEMA", "SAMPLE_POOL_RESPONSE_SCHEMA"):
-        assert "open map" in pre(found[refused]), refused
+    # refused by the API (open maps) or would lose content if closed (free-form objects)
+    for prompt_only in ("AI_DOMAIN_ARCHITECT_REVIEW_SCHEMA", "SAMPLE_POOL_RESPONSE_SCHEMA", "AI_DOMAIN_METRICS_SCHEMA",
+                        "AI_KPI_FIRST_GLOBAL_SCHEMA", "AI_MODEL_ARCHITECT_REVIEW_SCHEMA", "AI_GLOBAL_PRODUCT_DEDUP_SCHEMA"):
+        assert "open map" in pre(found[prompt_only]), prompt_only
 
 
 # ── reply checker ─────────────────────────────────────────────────────────────
@@ -254,11 +265,33 @@ def test_two_misses_raise_without_context_size_trigger_words(ns):
     assert ns["_v540_stats_snapshot"]()[0]["handed_to_fallback"] == 1
 
 
-def test_cut_off_reply_is_handed_to_fallback_without_a_pointless_repair(ns):
+def test_small_caller_budget_is_raised_to_the_floor(ns):
+    """5.6 thinking counts toward max_tokens; SelfFixer's 4000 cut every reply off in T3."""
+    calls = _fake_post(ns, [('{"answer": "ok", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 4000, 60, prompt_name="T")
+    assert calls[0]["max_tokens"] == ns["_V540_MIN_MAX_TOKENS"] == 16000
+    calls = _fake_post(ns, [('{"answer": "ok", "kind": "a"}', "end_turn", {})])
+    ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 128000, 60, prompt_name="T")
+    assert calls[0]["max_tokens"] == 128000
+
+
+def test_cut_off_retries_once_with_a_bigger_budget_then_succeeds(ns):
+    calls = _fake_post(ns, [('{"answer": "par', "max_tokens", {}), ('{"answer": "ok", "kind": "a"}', "end_turn", {})])
+    out = ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 4000, 60, prompt_name="T")
+    assert json.loads(out)["answer"] == "ok"
+    assert [c["max_tokens"] for c in calls] == [16000, 64000]
+    assert ns["_v540_stats_snapshot"]()[0]["cut_off_retried"] == 1
+
+
+def test_cut_off_twice_is_handed_to_fallback_without_a_pointless_repair(ns):
     calls = _fake_post(ns, [('{"answer": "par', "max_tokens", {})])
     with pytest.raises(ValueError, match="cut off"):
         ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 1000, 60, prompt_name="T")
-    assert len(calls) == 1
+    assert len(calls) == 2, "one bigger-budget retry, no schema repair"
+    calls = _fake_post(ns, [('{"answer": "par', "max_tokens", {})])
+    with pytest.raises(ValueError, match="cut off"):
+        ns["_v540_structured_call"](_Log(), "m", "P", SCHEMA, 64000, 60, prompt_name="T")
+    assert len(calls) == 1, "already at the retry ceiling"
 
 
 def test_api_compile_refusal_switches_that_schema_to_prompt_only_and_remembers(ns):
@@ -424,6 +457,31 @@ def test_spark_free_http_path_routes_schema_calls_through_messages(ns, monkeypat
     out = _agent(ns)._v207_call_llm_spark_free(model="system.ai.claude-sonnet-5-6", prompt="hi",
                                               response_schema=SCHEMA, max_tokens=4000, prompt_name="X", step_name="s")
     assert json.loads(out)["kind"] == "b" and calls[0]["model"] == "system.ai.claude-sonnet-5-6"
+
+
+def test_spark_free_path_falls_back_to_opus5_when_the_56_reply_fails(ns, monkeypatch):
+    """T3: SelfFixer's HTTP calls had no cascade; 3 same-model attempts all failed."""
+    import sys
+    import types
+    posted = []
+
+    class _Api:
+        def do(self, method, path, body=None, headers=None):
+            posted.append((path, body))
+            return {"choices": [{"message": {"content": '{"answer": "opus5-http", "kind": "a"}'}}]}
+
+    sdk = types.ModuleType("databricks.sdk")
+    sdk.WorkspaceClient = lambda *a, **k: type("WC", (), {"api_client": _Api()})()
+    monkeypatch.setitem(sys.modules, "databricks", types.ModuleType("databricks"))
+    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk)
+    _fake_post(ns, [('{"answer": "par', "max_tokens", {})])
+    out = _agent(ns)._v207_call_llm_spark_free(model="system.ai.claude-opus-5-6", prompt="hi", response_schema=SCHEMA,
+                                              max_tokens=4000, prompt_name="SF", step_name="selffixer_X")
+    assert json.loads(out)["answer"] == "opus5-http"
+    path, body = posted[0]
+    assert path == "/ai-gateway/mlflow/v1/chat/completions" and body["model"] == "system.ai.claude-opus-5"
+    assert "response_format" in body
+    assert ns["_v540_stats_snapshot"]()[0]["http_fallback"] == 1
 
 
 def test_summary_report_lists_the_55_counters(ns):
