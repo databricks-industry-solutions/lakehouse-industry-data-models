@@ -847,3 +847,54 @@ def test_selective_detection_keeps_workflow_tags_stampable():
     assert not sel(_rule("pii_review", "pending"))
     assert not sel(_rule("classification", "internal")) and not sel(_rule("steward", "data_office"))
     assert not sel(_rule("pii", "true", breadth="set", targets=[{"domain": "hr", "product": "", "column": ""}]))
+
+
+# ── add_product: a key-only stand-in does not count as built (T4c, 2026-12-23) ──
+# A 5.6 mutator for "each must reference the loyalty member and the flight leg" created the two
+# loyalty tables as PK-only stand-ins to hang FKs on; the add_product check then said
+# "1/1 target(s) present", the batch was pre-skipped and the tables shipped with 3 columns.
+
+def _live_tables(ah, attrs):
+    prods = sorted({(a["domain"], a["product"]) for a in attrs})
+    return ah._verify_spec_index([{"domain": d} for d in sorted({p[0] for p in prods})],
+                                 [{"domain": d, "product": p, "primary_key": f"{p}_id"} for d, p in prods], attrs)
+
+
+def _add_product(ah, live, targets, columns=()):
+    spec = {"action": "add_product", "targets": targets, "absent": [], "metric_views": [], "new_name": "",
+            "destination_domain": "", "merge_into": "", "split_into": [], "columns": [{"name": c, "type": ""} for c in columns]}
+    return ah._verify_spec_action(spec, live)
+
+
+STUB = [{"domain": "loyalty", "product": "partner_accrual_transaction", "attribute": "partner_accrual_transaction_id", "tags": "primary_key", "foreign_key_to": ""},
+        {"domain": "loyalty", "product": "partner_accrual_transaction", "attribute": "leg_id", "tags": "", "foreign_key_to": "flight.leg.leg_id"},
+        {"domain": "loyalty", "product": "partner_accrual_transaction", "attribute": "member_account_id", "tags": "", "foreign_key_to": "loyalty.member_account.member_account_id"}]
+BUILT = STUB + [{"domain": "loyalty", "product": "partner_accrual_transaction", "attribute": "miles_earned", "tags": "", "foreign_key_to": ""}]
+
+
+def test_key_only_new_product_is_not_counted_as_built():
+    ah = _ah()
+    status, evidence = _add_product(ah, _live_tables(ah, STUB), [_target("loyalty", "partner_accrual_transaction")])
+    assert status == "failed" and "only key columns" in evidence
+
+
+def test_product_with_a_business_column_is_built_with_or_without_a_domain():
+    ah = _ah()
+    live = _live_tables(ah, BUILT)
+    assert _add_product(ah, live, [_target("loyalty", "partner_accrual_transaction")])[0] == "fulfilled"
+    assert _add_product(ah, live, [_target("", "partner_accrual_transaction")])[0] == "fulfilled"
+
+
+def test_one_stub_and_one_built_is_partial():
+    ah = _ah()
+    other = [{"domain": "loyalty", "product": "tier_qualification_event", "attribute": a, "tags": "", "foreign_key_to": ""}
+             for a in ("tier_qualification_event_id", "new_tier_level")]
+    live = _live_tables(ah, STUB + other)
+    status, _ = _add_product(ah, live, [_target("loyalty", "partner_accrual_transaction"), _target("loyalty", "tier_qualification_event")])
+    assert status == "partial"
+
+
+def test_a_product_the_vibe_gives_explicit_columns_keeps_the_old_check():
+    ah = _ah()
+    live = _live_tables(ah, STUB)
+    assert _add_product(ah, live, [_target("loyalty", "partner_accrual_transaction")], columns=("leg_id",))[0] == "fulfilled"
