@@ -898,3 +898,56 @@ def test_a_product_the_vibe_gives_explicit_columns_keeps_the_old_check():
     ah = _ah()
     live = _live_tables(ah, STUB)
     assert _add_product(ah, live, [_target("loyalty", "partner_accrual_transaction")], columns=("leg_id",))[0] == "fulfilled"
+
+
+# ── per-job cost attribution: gateway request tags (2026-12-24) ──────────────
+# T4c: 3,203 of 3,890 Anthropic DBU had no job_run_id in system.billing.usage, because HTTP calls
+# through Unity Gateway don't inherit the job context the way ai_query does.
+
+def _tags_of(headers):
+    return json.loads((headers or {}).get("Databricks-Ai-Gateway-Request-Tags") or "{}")
+
+
+def test_no_tags_no_header(ns):
+    assert ns["_v540_request_tag_headers"]() == {}
+
+
+def test_messages_post_sends_job_tags_and_the_step(ns):
+    ns["_v540_set_request_tags"](agent="vibe-modelling-agent", job_id="902646013785841",
+                                 job_run_id="279148808852891", business="", operation=None)
+    api = _client(ns, {"content": [{"type": "text", "text": '{"answer": "ok", "kind": "a"}'}], "stop_reason": "end_turn"})
+    ns["_v540_structured_call"](_Log(), "system.ai.claude-opus-5-6", "P", SCHEMA, 1000, 60,
+                                prompt_name="P", step_name="normalization_check_crew_batch1of8")
+    _m, _p, _b, headers = api.calls[0]
+    assert headers["anthropic-version"] == "2023-06-01"
+    tags = _tags_of(headers)
+    assert tags == {"agent": "vibe-modelling-agent", "job_id": "902646013785841", "job_run_id": "279148808852891",
+                    "step": "normalization_check_crew_batch1of8"}, "empty values are not sent"
+
+
+def test_spark_free_http_path_sends_the_same_tags(ns, monkeypatch):
+    import sys
+    import types
+    posted = []
+
+    class _Api:
+        def do(self, method, path, body=None, headers=None):
+            posted.append(headers)
+            return {"choices": [{"message": {"content": '{"answer": "x", "kind": "a"}'}}]}
+
+    sdk = types.ModuleType("databricks.sdk")
+    sdk.WorkspaceClient = lambda *a, **k: type("WC", (), {"api_client": _Api()})()
+    monkeypatch.setitem(sys.modules, "databricks", types.ModuleType("databricks"))
+    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk)
+    ns["_v540_set_request_tags"](agent="vibe-modelling-agent", job_run_id="279148808852891")
+    _agent(ns)._v207_call_llm_spark_free(model="system.ai.claude-opus-5", prompt="hi", response_schema=SCHEMA,
+                                         max_tokens=4000, prompt_name="SF", step_name="selffixer_VREQ-005")
+    tags = _tags_of(posted[0])
+    assert tags["job_run_id"] == "279148808852891" and tags["step"] == "selffixer_VREQ-005"
+
+
+def test_tag_capture_block_reads_the_job_context_once_at_setup():
+    src = cell_containing("[v540-request-tags FIRED v5.4.0] gateway calls tagged")
+    for needle in ('multitaskParentRunId', '_jctx.jobRunId()', '_jctx.currentRunId()', '_v540_set_request_tags(',
+                   'agent="vibe-modelling-agent"', 'job_run_id=', 'task_run_id=', 'vibe_session_id='):
+        assert needle in src, needle
