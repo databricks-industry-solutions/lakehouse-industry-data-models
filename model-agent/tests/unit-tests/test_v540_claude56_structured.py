@@ -771,3 +771,79 @@ def test_a_named_domain_is_still_checked_exactly():
     ah = _ah()
     assert _action(ah, "add_product", [_target("airport", "irregular_operations")])[0] == "failed"
     assert _action(ah, "add_product", [_target("flight", "irregular_operations")])[0] == "fulfilled"
+
+
+# ── requirement tag stamper: conditional / personal-data rules (T4c, 2026-12-23) ──
+# "Classify every attribute that holds passenger contact details, passport numbers or date of birth
+# as confidential PII" was read as set_fields breadth=model with tag pii=true. _vreq_spec_apply_tags
+# stamped it on every row outside the frozen set, i.e. every column of the 9 tables the vibe touched
+# (flight.leg 47/47 pii=true on 5.6; flightops.flight_leg 62/62 'confidential PII' on Opus 5).
+
+def _stamp(monkeypatch, rules, attrs):
+    ah = _ah()
+    monkeypatch.setattr(ah, "_vreq_spec_tag_rules", lambda: rules, raising=False)
+    monkeypatch.setattr(ah, "_vibe_scope_product_test", lambda: None, raising=False)
+    set_calls = []
+
+    def _set(row, key, value):
+        set_calls.append((row["attribute"], key, value))
+        return True
+    monkeypatch.setattr(ah, "_vibe_set_entity_tag", _set, raising=False)
+    log = _Log()
+    n = ah._vreq_spec_apply_tags([], attrs, log)
+    return n, set_calls, log
+
+
+ATTRS = [{"domain": "flight", "product": "leg", "attribute": a} for a in ("leg_id", "departure_gate", "passenger_email")]
+
+
+def _rule(key, value, breadth="model", condition="", targets=None):
+    return {"key": key, "value": value, "level": "attributes", "breadth": breadth, "targets": targets or [], "condition": condition}
+
+
+def test_model_wide_pii_rule_is_not_stamped_on_every_column(monkeypatch):
+    n, calls, log = _stamp(monkeypatch, [_rule("pii", "true")], ATTRS)
+    assert n == 0 and calls == []
+    assert any("v540-conditional-tag-rule FIRED" in m for _, m in log.lines)
+
+
+def test_model_wide_confidential_pii_classification_is_not_stamped(monkeypatch):
+    n, calls, _ = _stamp(monkeypatch, [_rule("classification", "confidential PII")], ATTRS)
+    assert n == 0 and calls == []
+
+
+def test_conditional_rule_is_not_stamped_whatever_the_tag(monkeypatch):
+    n, calls, _ = _stamp(monkeypatch, [_rule("retention", "7y", condition="every column that holds a payment amount")], ATTRS)
+    assert n == 0 and calls == []
+
+
+def test_unconditional_model_wide_tag_is_still_stamped(monkeypatch):
+    n, calls, _ = _stamp(monkeypatch, [_rule("steward", "data_office")], ATTRS)
+    assert n == 3 and {c[0] for c in calls} == {"leg_id", "departure_gate", "passenger_email"}
+
+
+def test_pii_rule_on_named_columns_is_still_stamped(monkeypatch):
+    target = [{"domain": "flight", "product": "leg", "column": "passenger_email"}]
+    n, calls, _ = _stamp(monkeypatch, [_rule("pii", "true", breadth="named", targets=target)], ATTRS)
+    assert calls == [("passenger_email", "pii", "true")]
+
+
+def test_spec_prompt_schema_and_normalizer_carry_the_condition():
+    ah = _ah()
+    assert "condition" in ah.VREQ_SPEC_PROMPT and '"condition": ""' in ah.VREQ_SPEC_PROMPT
+    idx = ah._vreq_spec_index({"model": {"domains": []}})
+    spec = ah._normalize_vreq_spec({"id": "VREQ-1", "action": "set_fields", "breadth": "model", "targets": [],
+                                    "condition": " every column that holds contact details ",
+                                    "fields": [{"level": "attributes", "field": "tags"}], "tags": [{"key": "pii", "value": "true"}],
+                                    "interpretable": True}, idx)
+    assert spec["condition"] == "every column that holds contact details"
+
+
+def test_selective_detection_keeps_workflow_tags_stampable():
+    ah = _ah()
+    sel = ah._v540_vreq_rule_is_selective
+    assert sel(_rule("pii", "true")) and sel(_rule("is_pii", "")) and sel(_rule("pii_financial", ""))
+    assert sel(_rule("classification", "confidential PII")) and sel(_rule("sensitivity", "high"))
+    assert not sel(_rule("pii_review", "pending"))
+    assert not sel(_rule("classification", "internal")) and not sel(_rule("steward", "data_office"))
+    assert not sel(_rule("pii", "true", breadth="set", targets=[{"domain": "hr", "product": "", "column": ""}]))
