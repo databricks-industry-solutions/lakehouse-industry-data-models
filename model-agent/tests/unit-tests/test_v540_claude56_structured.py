@@ -724,3 +724,50 @@ def test_rate_limited_calls_retry_the_same_model_and_never_demote(ns):
     assert "system.ai.claude-opus-5-6" not in A._demoted_models
     assert A._cumulative_failures.get("system.ai.claude-opus-5-6", 0) == 0
     assert agent._get_model_config_for_prompt("P_THINK")["llm_endpoint_name"] == "system.ai.claude-opus-5-6"
+
+
+# ── verifier: add_product with no home domain (T4c, 2026-12-23) ──────────────
+# "Add an irregular_operations product ..." names no domain. 5.6 parsed it as
+# {domain: '', product: 'irregular_operations'}; the agent built and deployed
+# flight.irregular_operations, but the verifier looked for ('', 'irregular_operations') and
+# scored VREQ-004 failed (adherence 83.3%).
+
+def _ah():
+    import conftest  # noqa: F401
+    import agent_helpers as ah
+    return ah
+
+
+def _target(domain, product, column=""):
+    return {"domain": domain, "product": product, "column": column}
+
+
+def _live(ah):
+    return ah._verify_spec_index(
+        [{"domain": "flight"}],
+        [{"domain": "flight", "product": "irregular_operations"}, {"domain": "flight", "product": "leg"}],
+        [{"domain": "flight", "product": "irregular_operations", "attribute": "delay_minutes"}])
+
+
+def _action(ah, action, targets):
+    spec = {"action": action, "targets": targets, "absent": [], "metric_views": [], "new_name": "",
+            "destination_domain": "", "merge_into": "", "split_into": []}
+    return ah._verify_spec_action(spec, _live(ah))
+
+
+def test_domainless_new_product_is_found_in_whatever_domain_it_landed():
+    ah = _ah()
+    assert _action(ah, "add_product", [_target("", "irregular_operations")])[0] == "fulfilled"
+    assert _action(ah, "add_product", [_target("", "irregular_operations", "delay_minutes")])[0] == "fulfilled"
+
+
+def test_domainless_target_that_is_really_missing_still_fails():
+    ah = _ah()
+    assert _action(ah, "add_product", [_target("", "baggage_claim")])[0] == "failed"
+    assert _action(ah, "add_product", [_target("", "irregular_operations", "fuel_burn_kg")])[0] == "failed"
+
+
+def test_a_named_domain_is_still_checked_exactly():
+    ah = _ah()
+    assert _action(ah, "add_product", [_target("airport", "irregular_operations")])[0] == "failed"
+    assert _action(ah, "add_product", [_target("flight", "irregular_operations")])[0] == "fulfilled"
