@@ -56,6 +56,9 @@ def _relation_after():
          "foreign_key_to": "", "tags": "primary_key"},
         {"domain": "production", "product": "production_plant", "attribute": "finance_company_code_id",
          "foreign_key_to": "finance.company_code.company_code_id", "tags": ""},
+        # v5.4.0 alias=v540-key-only-product: a created table needs a business column to count as built.
+        {"domain": "production", "product": "production_plant", "attribute": "plant_name",
+         "foreign_key_to": "", "tags": ""},
         {"domain": "finance", "product": "company_code", "attribute": "company_code_id",
          "foreign_key_to": "", "tags": "primary_key"},
     ]
