@@ -17,7 +17,7 @@ know *why* the loop is shaped this way, read [explanation.md](explanation.md).
 
 ## Before you begin
 
-You need a **Databricks workspace** with the six skills available in Genie / Claude Code, and the
+You need a **Databricks workspace** with the eight skills available in Genie / Claude Code, and the
 Meridian synthetic bronze ingested. Then do the two one-time setup steps from the
 [`field_service` README](../../examples/field_service/README.md#how-to-run):
 

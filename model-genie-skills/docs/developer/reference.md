@@ -6,7 +6,7 @@ Information-oriented lookup. This doc states *what is* — it doesn't teach (see
 
 ## Skill catalog
 
-Six skills. Four form the loop (one domain at a time); two are cross-cutting.
+Eight skills. Six form the loop (one domain at a time); two are cross-cutting.
 
 | # | Skill | Station | One-liner | Read/Write |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,8 @@ Six skills. Four form the loop (one domain at a time); two are cross-cutting.
 | 2 | `etl-development-framework` | **Build** | Turn the assessment handoff into pipelines: DDL, per-entity load notebooks (gated by a post-load DQ check on the real table), a DQ validation notebook, a DAB job. *(SDP mode: one whole-domain Lakeflow Declarative Pipeline, no build-time test.)* | Writes model + code |
 | 3 | `domain-model-validation` | **Validate** | Prove the load landed (0 FK orphans, 0 dropped rows, no silent nulls); per-table regression notebooks, `_validation_*` tables, scorecard, dashboard. | Read-only + `_validation_*` writes |
 | 4 | `domain-documentation` | **Document** | Diátaxis docs *for the domain's consumers*: domain narrative, Model Guide, auto-generated Genie space, insight tutorials. | Writes docs + Genie space |
+| 5 | `silver-acceptance` | **Accept** | Prove silver means what the business thinks: bronze→silver reconciliation, grain/cutover/logic probes, expectation-first trace, findings + business question packet, human decisions in `_acceptance_decision`. | Read-only + `_acceptance_decision` writes |
+| 6 | `domain-governance` | **Govern** | Publish to Discover: domains/subdomains, governed tags, layer-aware certification, concept Pages; re-runnable assessment. | Writes UC tags + Discover objects via API (approved) |
 | — | `autonomous-validation` | *cross-cutting* | Execution discipline for agents at scale: scratchpad-validate → confirm → persist; batching; the human-in-the-loop contract. Loaded alongside the loop skills. | Guidance only |
 | — | `domain-sync` | *steady-state* | After the model exists, keep artifacts in sync after a point fix: change-impact matrix, `synced-against` stamps + staleness linter, scoped regeneration, generates `ARCHITECTURE.md` + `NEXT_STEPS.md`. | Orchestrates + writes stamps/maps |
 
@@ -28,6 +30,9 @@ assessment ──▶ etl_detailed_spec.md  ──▶ build
 build      ──▶ build_manifest.md      ──▶ validate
 validate   ──▶ validation_summary.md  ──▶ document
 validate   ──▶ remediation_brief.md   ──▶ build   (only when a grade degrades)
+document   ──▶ Model Guide + Genie    ──▶ accept  (reviewer onboarding)
+accept     ──▶ acceptance_summary.md  ──▶ govern  (silver certification per table)
+accept     ──▶ acceptance_fix_brief.md ─▶ domain-sync (only when decisions include FIX)
 ```
 
 | From → To | Handoff artifact | Contents |
@@ -36,6 +41,9 @@ validate   ──▶ remediation_brief.md   ──▶ build   (only when a grade
 | Build → Validate | `build_manifest.md` | As-built mirror of the spec: grain, filters, FK resolution, final row counts, refresh schedule, per-entity post-load DQ result |
 | Validate → Document | `validation_summary.md` | Per-entity grades, resolved/open gap deltas, changed Genie caveats |
 | Validate → Build | `remediation_brief.md` | Failing checks, root-cause category, suggested fix — generated only when a grade drops below B |
+| Accept → Govern | `acceptance_summary.md` | Per-table acceptance status (ACCEPTED / ACCEPTED_WITH_DEFERRALS / OPEN / NOT_RUN), open and deferred items, reconciliation evidence |
+| Accept → Business | `business_question_packet.md` | Deduped plain-language questions with the counts that motivate them |
+| Accept → Sync | `acceptance_fix_brief.md` | One block per FIX decision: evidence, requested change, owner skill, recheck |
 
 > **Where these files live.** The per-domain output is organized by audience.
 > - **Durable design record** (assessment's output): `docs/design/` — `business_requirements.md`,

@@ -11,7 +11,7 @@ to a customer's real data** — building, validating, and documenting the pipeli
 inside the customer's Databricks workspace via Genie Code.
 
 The customer-facing framing: a generated vibe model is a **coherent starting point**; these skills
-bring it alive against real data in a **disciplined, phase-gated loop** — not a roaming agent. Four
+bring it alive against real data in a **disciplined, phase-gated loop** — not a roaming agent. Six
 skills form the loop, taken **one domain at a time**, plus a cross-cutting execution-discipline
 skill and a steady-state sync skill:
 
@@ -21,6 +21,8 @@ skill and a steady-state sync skill:
 | 2 | `etl-development-framework` | **Build** | Turns the assessment handoff into pipelines to the customer's naming + engineering standards: DDL (PK/FK/CHECK/comments/CLUSTER BY), Type-1 MERGE notebooks, a DQ validation notebook, and a DAB job. |
 | 3 | `domain-model-validation` | **Validate** | Proves the load landed as intended (0 FK orphans, 0 dropped rows, no silent nulls), writes per-table narrative + regression notebooks, `_validation_*` metadata tables, a scorecard, and a quality dashboard. Read-only + metadata writes. |
 | 4 | `domain-documentation` | **Document** | Diátaxis docs (tutorials, how-to, reference, explanation), a Model Guide entry-point notebook, and an **auto-generated Genie space** so the domain is queryable in natural language the moment it's built. |
+| 5 | `silver-acceptance` | **Accept** | Proves the spec matches reality: per-table acceptance notebooks reconcile silver to bronze key by key, probe grain / cutover / per-source logic, run an expectation-first trace, and record a human decision per finding in `_acceptance_decision`. Batches plain-language questions into a business packet; routes fixes to `domain-sync`. Read-only + `_acceptance_decision` writes. |
+| 6 | `domain-governance` | **Govern** | Publishes the domain to Discover: domains/subdomains from the vibe model, governed tags, layer-aware certification (gold on validation; silver per table once accepted), concept Pages. Re-runnable assessment of live governance. Writes via API with approval. |
 | — | `autonomous-validation` | *(cross-cutting)* | Execution-discipline guidance for Genie Code running at scale: scratchpad-validate → confirm → persist, batching discipline, and the human-in-the-loop contract (run until a gate; self-grade and report, don't prod). Loaded alongside the loop skills, not a station. |
 | — | `domain-sync` | *(steady-state)* | Keeps a built model's artifacts in sync after point updates. Change→artifact impact matrix, `synced-against` stamps + staleness linter, scoped regeneration, and generates `ARCHITECTURE.md` + `NEXT_STEPS.md`. Loaded after the model exists, when a maintainer makes a point fix. |
 
@@ -46,6 +48,8 @@ skills/
   domain-documentation/       Skill 4 (Document)— SKILL.md + model/genie/tutorials/contributor guides
   autonomous-validation/      Cross-cutting execution-discipline skill (SKILL.md)
   domain-sync/                Steady-state sync skill — SKILL.md + reference files
+  silver-acceptance/          Skill 5 (Accept)  — SKILL.md + notebook template, probe catalog, decision schema
+  domain-governance/          Skill 6 (Govern)  — SKILL.md + reference files + examples/
 templates/conventions.yml            Single per-customer config surface (catalogs, naming, source enum, thresholds)
 templates/conventions-variants/      Six overlay templates — the etl_type × output_model matrix
 examples/                            Meridian Fluid Controls synthetic bronze dataset + fast-loop domain
