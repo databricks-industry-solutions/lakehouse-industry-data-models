@@ -96,7 +96,7 @@ Create DDL for the 5 metadata tables following `validation-schema.md`:
    SELECT table_name
    FROM {silver_catalog}.information_schema.tables      -- gold runs: gold_catalog / gold_schema
    WHERE table_schema = '{silver_schema}'
-     AND table_name NOT LIKE '\_%' ESCAPE '\'           -- exclude _validation_*, _gap_registry, _data_drift_baseline
+     AND table_name NOT LIKE '\\_%' ESCAPE '\\'           -- exclude _validation_*, _gap_registry, _data_drift_baseline
      AND table_type <> 'VIEW';                          -- validate physical model tables (drop this line to include views)
    ```
    Any table in this result **without** a `validation_state.md` row → **STOP**: add the missing
