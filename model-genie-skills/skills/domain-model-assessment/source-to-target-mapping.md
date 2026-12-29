@@ -5,7 +5,7 @@
 ## Mode-Specific Report Scope (read first)
 
 The scope of *this* report depends on `output_model` and which layer the assessment targets. Do not
-leave it to the agent to guess (the sales-order run guessed correctly but unguided):
+leave it to the agent to guess (a prior run guessed correctly but unguided):
 
 | `output_model` | Report scope | Gold handling |
 | --- | --- | --- |
@@ -33,8 +33,8 @@ casting is needed and which date masks to use. Two small tables, both filled fro
 ### Bronze Type Profile
 
 | Source system | Total columns | All STRING? | Typed dates | Typed numerics |
-| sap_sd         | 81            | YES         | 0           | 0              |
-| salesforce_crm | 39            | YES         | 0           | 0              |
+| `{source_a}`   | {N}           | YES         | 0           | 0              |
+| `{source_b}`   | {N}           | YES         | 0           | 0              |
 
 ### Date Formats (per source system)   ← from Step 2.4c
 | Source system | Date columns        | Observed format | Cast mask                        |
@@ -69,6 +69,9 @@ probed":
 Rows A and F record the **conformed** rule (one unit, one vocabulary per target column), not only
 what was observed. A row whose Rule cell just says the observed values are kept is an open risk.
 
+The **Cross-system key sweep** table (Step 2.4d section D, before item 1) follows this table in the report. It has one row per
+enumerated cross-system key, including keys that look clean.
+
 If the profile is **All-STRING**, say so in the report header ("All-STRING bronze — full type
 casting required") — it tells the build every column needs an explicit cast and every date needs a
 sampled mask (Step 2.4c), and that the load strategy resolved via the Step 2.6.0 fast-exit.
@@ -85,7 +88,7 @@ For each real target table (in load order, Tier 0 → Tier N), produce one secti
 **Intent** *(from vibe_metamodel_product.description)*: {verbatim quote}
 
 **Candidate sources**
-| Source | Rows | Event date range | Role (Populates / Enriches / Cross-check / Excluded: reason) | Why it fits |
+| Source | Rows | Event date range | Disposition (Used · Populates / Used · Enriches / Cross-check only / Rejected: reason) | Why it fits |
 
 **Column mapping**
 | Target (silver) column | Class | Target Type | Source table | Source column | Transformation | FK Lookup | Null Disposition | Metamodel description | Glossary term | Gap? | Rows | Null % | Distinct | Date format | FK orphans |
@@ -133,7 +136,7 @@ cancelled documents with status, excluded from measures" — or "none (probed: n
 **Load strategy**: {FULL_MERGE | INCREMENTAL_MERGE | APPEND_ONLY | SDP} — {source row count +
 mutability → why. See "Load Strategy Recommendation" below.}
 
-**Grade: {A–F} ({Full|Partial|Blocked}) · Structure: {Sound|Review|Rework} ({D#, Vibe n})** — Core {n}/{n} sourced · Enrichment {n}/{n} ({pct}%) · {n} Deferred FK · {one-sentence reason}
+**Grade: {A–F} ({Full|Partial|Blocked}) · Structure: {Sound|Review|Rework} ({D#, Vibe n})** — Core {n}/{n} sourced · PC: {column, covered share, or none} · Enrichment {n}/{n} ({pct}%) · {n} Deferred FK · {one-sentence reason}
 ```
 
 ---
@@ -168,9 +171,17 @@ report the rest as coverage.
 | Class | What belongs here | Counts toward the grade? |
 | --- | --- | --- |
 | **Core** | The PK / natural key and grain-defining columns; the entity's primary event date(s); its primary measures or amounts; its lifecycle status; **mandatory intra-domain** FKs (every row has the relationship) | **Yes** — every Core column must be sourced or derivable for Full |
-| **Enrichment** | Every other business attribute: descriptive, optional, or capability flags. Also **conditional intra-domain FKs**: a relationship that by business rule applies to only some rows (a credit memo points to the invoice it corrects; an order line points to the promotion that priced it) | Only as a **group** (see Partial). Scattered Enrichment gaps are coverage, not a grade driver |
+| **Enrichment** | Every other business attribute: descriptive, optional, or capability flags. Also **conditional intra-domain FKs**: a relationship that by business rule applies to only some rows (a credit memo points to the invoice it corrects; an order line points to the promotion that priced it) | **No.** Enrichment coverage sets the letter (see Letter grade). Scattered or grouped Enrichment gaps go to the Gap & Enhancement Registry |
 | **Deferred FK** | An FK that can't resolve for a reason outside this entity's own data. Tag the reason in `FK Lookup`: **`parent domain empty`** (cross-domain parent exists but is empty, Step 2.8 = Deferred, natural/bridge key present) · **`sibling Blocked`** (the parent is an entity in *this* domain that is graded Blocked) · **`model decision D#`** (Step 2.7 found the relationship itself wrong and the fix is a pending decision) | **No** — see the rules below. Never a penalty on this entity |
 | **Technical** | Audit / ETL-housekeeping columns (`created_timestamp`, `updated_timestamp`, `record_*`, load metadata) that the build stamps itself | **No** — the build supplies them |
+
+**Per-column precedence.** Decide each column in this order, and only in this order:
+1. **Class** from this step (Core, Enrichment, Deferred FK, Technical), using FK rule 1. Conditionality is decided by the business rule before coverage is looked at.
+2. **Deferred FK** only for a reason outside the entity's own data: parent domain empty, sibling Blocked, or a Step 2.7 contradiction that the relationship itself is wrong. **A coverage shortfall is never Deferred FK**, even when a decision cites the column. A source that lacks the value for part of the population is PC and Partial, whether or not a decision cites the column. Structure Rework applies only when the relationship's shape is the problem (cardinality, or a wrong target).
+3. **Coverage, for Core columns.** Complete over the full population means sourced. Partial coverage means **PC**: Core, unsourced for part of the population, so Partial (D). No coverage means an unsourced Core gap, also Partial (D).
+4. **Ambiguity tie-break.** It applies only to columns whose coverage is complete. A column with partial coverage and an ambiguous Class stays Core (PC), so the tie-break can never remove a gap from the gate.
+
+**"Named in the product description"** means the description states the column's concept by attribute name, or by a phrase that matches only that attribute. A phrase that could match several attributes names none of them; those columns are classified by the Core tests. Naming decides the Class only. After Step 1, the gate reads Class and nothing else.
 
 **Reuse prior tiers.** When `docs/inputs/prior_tiers.json` exists (a re-assessment of the same model
 version), start from it: every column it lists keeps its tier. Change a tier only on new evidence,
@@ -180,7 +191,8 @@ file doesn't list is classified fresh. Without the file, classify as below.
 
 Take Core membership from the metamodel: the product `description` (its "Intent" — what the entity
 records) plus the PK, grain, and intra-domain FK declarations from Phase 1. When a column's class
-is ambiguous, treat it as Enrichment and say so — never quietly promote a gap out of Core to earn a
+is ambiguous, treat it as Enrichment and say so, **only if its coverage is complete**. A column with
+partial coverage and an ambiguous class is Core (PC). Never quietly promote a gap out of Core to earn a
 Full.
 
 **Three FK rules.** Each one stops a single upstream fact from being counted as a gap on many
@@ -204,37 +216,47 @@ entities:
    **This holds even when the FK would otherwise be Core** (a mandatory relationship, e.g. a rider's
    `rate_schedule_id`). A wrong relationship tied to a decision is `Deferred FK (model decision D#)`,
    never an unsourced Core column, and never the reason for a Partial gate or a D/F letter. If the only
-   unsourced Core column is an FK cited by a structure decision, the entity is Full and its Structure is Rework.
+   unsourced Core column is an FK cited by a structure decision whose problem is the relationship's shape (cardinality or a wrong target), the entity is Full and its Structure is Rework. If the source lacks the FK value for part of the population, it is PC and the entity is Partial, whether or not a decision cites the column.
 
 ### Full
 - Primary natural key is sourceable with a clear derivation
 - **Every Core column is sourced or derivable** across the full expected population
-- No **Enrichment column group** named in the product description is wholly unsourced (see Partial)
-- No **mandatory** intra-domain FK left entirely unresolvable (Deferred FKs excepted)
+- **Every mandatory intra-domain FK column is sourced** across the full expected population (Deferred FKs excepted). A mandatory FK sourced for only part of the population is a PC Core column (Partial), not Full. An orphan value (present but not matching its parent) is an `FK_ORPHAN` gap and does not change the gate
 - V1 proof exists (non-zero rows in MVP), OR column inspection confirms mapping
+- **Enrichment coverage does not affect the gate.** It sets the letter only
 
 ### Partial
-- Primary natural key is sourceable, AND at least one of:
-  - A **Core** column has no viable source
-  - A **column group** the product description names as part of the entity's purpose has no
-    viable source (e.g. all cost fields, all compliance flags, all approval-workflow fields, all
-    scheduled-date fields). This is usually one unextracted system, so name that system in the
-    ingestion ask
-  - The source covers only a **subset of the expected population** — e.g. one plant of four, or
-    only the records from one of two systems that each own part of the population. Always state
-    the coverage caveat explicitly. **The expected population is the union of every system that
-    owns part of the process (Step 2.3b)**, never "the system I mapped". If a Populating system is
-    left out of the mapping, the entity is Partial, even when every column is sourced from the
-    other one
+The primary natural key is sourceable AND at least one Core column is unsourced for the full expected population:
+- a Core column has no viable source, or
+- a Core column is sourced for only part of the expected population (PC), or
+- a mandatory intra-domain FK is sourced for only part of the expected population (PC), and is not a Deferred FK
+
+**Partial is never triggered by an Enrichment column or group, however large.** An unsourced Enrichment group is a Gap & Enhancement Registry row, with priority by size (see P-levels). It is not a grade reason.
+
+**PC: partial-population Core column.** A Populating system supplies no source column, or no source rows, for part of the expected population, so its rows cannot carry the value. Count the column as unsourced in `Core n/n`. List it next to the grade, with its covered share and what is missing, for example: "PC: Core child_id sourced for 3,000 of 12,000 child rows (25%); no link in the second source for the rest." A PC shortfall is a source gap. Use PC only when every row in the population should carry the column. A column that applies to some rows only, by business rule, is Enrichment (FK rule 1), not PC.
+
+PC is a Core-only definition. These are **not** PC, and none of them changes the gate:
+- NULLs inside a column that is sourced for that system (for example, `order_date` NULL on 700 rows). Record the null share in the profile or the value-semantics note
+- an FK orphan (a value that is present but does not match its parent). That is an `FK_ORPHAN` gap, not PC
+- a NULL_SOURCE column (100% NULL across all rows). That is its own gap class, and a NULL_SOURCE **Core** column makes the entity Partial as a Core gap (see NULL_SOURCE below)
+
+**The expected population is the union of every system that owns part of the process (Step 2.3b).** A Core column that a Populating system cannot fill for its own rows is PC.
+
+**Excluded or omitted Populating systems** apply to split patterns only. The Step 2.3b ownership pattern decides:
+- **Split by time** or **split by population** (both systems populate their own slice): an excluded or omitted system is a population gap. Each Core column it would populate is PC for its share of the population. The entity is Partial (D) while the data is absent.
+- **Duplicate** (one Populates, the other Cross-check): **no PC.** The Cross-check system is rejected or kept as a cross-check, with its reason. Excluding a duplicate does not shrink the population.
+- **Complementary** (one Populates, the other Enriches): **no PC.** The Enriching system's exclusion is an Enrichment loss, recorded as a registry row. The entity stays Full if its Core columns are sourced.
+
+In every pattern the exclusion is still a recorded decision (Step 2C.4). Accepting the exclusion sets the gap status to `ACCEPTED`, and the grade does not change: the entity stays Partial while the data is absent. The one exception is a decision that narrows the expected population (scope). That re-bases the population, and the entity can then become Full.
+
+**PC record.** Record each PC column in three places: the S2T column row (`Gap?` = `GAP`, with "PC: n of N rows" in the Key Gap column); a `gaps[]` item in `assessment.json` (`gap_type` = `PARTIAL_POPULATION`, `status` = `OPEN`, with `entity` and `column` set); and a Gap Registry row at P1 with the covered share and the ingestion ask. The column's JSON status is `gap`, not `mapped`, because `mapped` counts as sourced.
 
 ### Blocked
-- Primary natural key (or its source system ID equivalent) has no bronze, silver, or gold source
-- The entity simply cannot be populated without new ingestion
-- OR: the only source is a SaaS platform (Windchill PLM, o9, etc.) that is not yet ingested
-- OR: the only candidate source records a **different business process** — a **proxy source**
-  (Step 2.7 Assertion (g)). Populating the entity from it would fill the table with the wrong facts.
-  Record the proxy as a possible enrichment or cross-check source, and name the real system of
-  record in the ingestion ask
+- The natural key has no source (no bronze, silver or gold source for the primary natural key, or its source system ID equivalent)
+- The entity cannot be populated without new ingestion
+- OR: the only source is a SaaS platform (PLM, planning platform, etc.) that is not yet ingested
+- OR: the only source is a proxy for a different process (Step 2.7 (g)). Populating the entity from it would fill the table with the wrong facts. Record the proxy as a possible enrichment or cross-check source, and name the real system of record in the ingestion ask
+- OR: a filter column the mapping needs is absent (Step 2.7 (f)). The entity would produce 0 rows, so grade it Blocked, not Partial
 
 ### Letter grade
 
@@ -244,9 +266,11 @@ A mechanical letter sits on top of the Full / Partial / Blocked gate. `enrichmen
 |---|---|
 | A | Gate Full and enrichment_pct ≥ 75% |
 | B | Gate Full and 25% ≤ enrichment_pct < 75% |
-| C | Gate Full and enrichment_pct < 25%; or gate Partial with every Core column sourced (only a named Enrichment group is missing) |
-| D | Gate Partial with a Core column unsourced. A partial-population gap counts here: report the Core columns that are not sourced across the full population as unsourced in `Core n/n`, so the letter stays mechanical |
+| C | Gate Full and enrichment_pct < 25% |
+| D | Gate Partial. At least one Core column is unsourced for the full population, including PC columns |
 | F | Gate Blocked |
+
+> Letter D is Partial only. Letter C means Full with low Enrichment coverage. A Partial gate always carries D, because a Partial gate always has at least one Core column unsourced for the full population. The former C-for-Partial case no longer exists.
 
 > The letter is mechanical. Compute it from the gate and the counts; never adjust it by judgment. Put judgment in the gate and the reason.
 
@@ -291,13 +315,12 @@ Full means the process is buildable now, not that every column is filled.
 - A column being derivable (computed from other columns) counts as sourced, not a gap
 - A column whose only bronze source is 100% NULL is a **`NULL_SOURCE` gap**, NOT sourced — it
   delivers no data. Grade it exactly like a missing column of the same class: a NULL_SOURCE
-  **Core** column (or a NULL_SOURCE column that completes an unsourced Enrichment group) makes the
-  entity **Partial, not Full**. Never count a NULL_SOURCE column as sourced. Every NULL_SOURCE column
+  **Core** column makes the entity **Partial, not Full**. Never count a NULL_SOURCE column as sourced. Every NULL_SOURCE column
   is recorded in the Gap & Enhancement Registry regardless of keep/drop disposition.
-- A column in a missing EBS table (e.g., `wip_discrete_jobs` not in `orcy_wip_curated`)
+- A column in a missing ERP table (e.g., `production_jobs` not in `{source_schema}`)
   counts as a gap — note the missing table name as the ingestion ask
-- A column that maps to a cross-domain FK (e.g., `abl_pn_registry_id` to componentmaster) is a
-  **Deferred FK** — not a gap — when the natural key (`abl_pn`) is present and the parent domain
+- A column that maps to a cross-domain FK (e.g., `part_registry_id` to the component master) is a
+  **Deferred FK** — not a gap — when the natural key (`part_number`) is present and the parent domain
   exists but is empty. It is a gap only when the natural key itself has no source
 - **An empty parent domain never downgrades this entity.** If every entity in the domain would grade
   Partial "because the cross-domain parents are empty", the rubric is being misapplied. That is one
@@ -312,14 +335,14 @@ Full means the process is buildable now, not that every column is filled.
 | Field | What to write |
 | --- | --- |
 | `Target (silver) column` | The TARGET column name the model declares (from `vibe_metamodel` attribute) |
-| `Class` | `Core` \| `Enrichment` \| `Deferred FK` \| `Technical` — the column's tier from the Grading Rubric (Step 1). Ambiguous = Enrichment. |
+| `Class` | `Core` \| `Enrichment` \| `Deferred FK` \| `Technical` — the column's tier from the Grading Rubric (Step 1). Ambiguous = Enrichment when coverage is complete; Core (PC) when coverage is partial. |
 | `Target Type` | The TARGET column's declared type from the metamodel attribute (Phase 1.3 pull) — carried through to the handoff spec §2 `Type`. Never omit; a derived/constant column states its computed result type. |
 | `FK Lookup` | For a FK column, the parent entity + the join it resolves through (full condition goes in the FK-resolution table); `—` for a non-FK column. |
 | `Null Disposition` | For a `NULL_SOURCE` column only: `keep` \| `drop`, or blank = the `conventions.yml` `null_columns.disposition` global default. Ignored for non-null-source columns. |
 | `Source table` | `{catalog}.{schema}.{table}` the column comes from, or blank if Derived/Constant/GAP |
 | `Source column` | The **verified** bronze column name (Step 2.4b), or blank for `Derived`/`Constant`/`GAP`. **Never the target name.** |
 | `Transformation` | SQL expression: `CAST(...)`, `CASE WHEN ...`, `SHA2(...)`, `SUM(...)`, or `Constant` value |
-| `Gap?` | `No` / `Partial` (exists but incomplete) / `Derived` (computed, no single source col) / **`GAP`** (no source) / **`NULL_SOURCE`** (source column exists but is 100% NULL across all rows) |
+| `Gap?` | `No` / `Partial` (sourced for only part of the expected population: PC, see Partial. NULLs inside a sourced column are not Partial; they go in Null %) / `Derived` (computed, no single source col) / **`GAP`** (no source) / **`NULL_SOURCE`** (source column exists but is 100% NULL across all rows) |
 | `Rows` · `Null %` · `Distinct` · `Date format` · `FK orphans` | *Optional profile columns, after `Gap?`.* The **target projection** — profile evidence for the mapped column's final silver rows: row count, null rate, distinct count, the detected date mask (date columns only), and the FK orphan count (FK columns only). Blank when not profiled; they map to `row_count`, `null_pct`, `distinct_count`, `date_format`, `fk_orphans` in the structured assessment output. |
 
 > **The `Source column` MUST be a real column returned by `information_schema.columns` for the
@@ -357,7 +380,7 @@ For each qualifying column, one row per `(system, source_table, source_column)` 
 
 | Field | Meaning |
 |---|---|
-| `system` | Source name as in the Source Ownership section (e.g. `src_oracle_ccb`). |
+| `system` | Source name as in the Source Ownership section (e.g. `src_system_a`). |
 | `source_table` | Fully qualified bronze table. |
 | `source_column` | Bronze column (or expression). |
 | `role` | `populates` · `enriches` · `cross_check` (lenient string; matches Source Ownership roles). |
@@ -367,9 +390,9 @@ For each qualifying column, one row per `(system, source_table, source_column)` 
 | `note` | Optional, e.g. `joined at account grain, 1:N to bill`. |
 
 **Row rules** (a row that breaks one is wrong, not approximate):
-- **One system per row.** `system` names exactly one source. Never `Oracle CC&B + SAP IS-U`; split it into two rows.
+- **One system per row.** `system` names exactly one source. Never `{system_a} + {system_b}`; split it into two rows.
 - **That system's own column.** `source_table` and `source_column` are the table and column *this* system reads
-  (e.g. `…ridgeline_oracle_ccb.ci_bill` / `BILL_DT` on the CC&B row, `…ridgeline_sap_isu.erch` / `ABRDATS` on the SAP
+  (e.g. `…system_a_schema.{table}` / `{column}` on the `src_system_a` row, `…system_b_schema.{table}` / `{column}` on the `src_system_b`
   row). Never copy the column-level `Source table` / `Source column` cell, which lists every system. If two rows
   carry the same `source_column` text, check them again.
 - **Measured, not inherited.** `rows`, `null_pct` and `distinct_count` come from this system's own projection
@@ -384,11 +407,11 @@ For each qualifying column, one row per `(system, source_table, source_column)` 
 and that system's transformations, then unpivot:
 
 ```sql
-WITH ccb AS (SELECT 'src_oracle_ccb' AS _system, {col_a_expr_ccb} AS col_a, {col_b_expr_ccb} AS col_b
-             FROM {ccb_table} WHERE {row_filter_ccb}),
-     sap AS (SELECT 'src_sap_isu'    AS _system, {col_a_expr_sap} AS col_a, {col_b_expr_sap} AS col_b
-             FROM {sap_table} WHERE {row_filter_sap}),
-     u AS (SELECT * FROM ccb UNION ALL SELECT * FROM sap)
+WITH sys_a AS (SELECT 'src_system_a' AS _system, {col_a_expr_a} AS col_a, {col_b_expr_a} AS col_b
+             FROM {table_a} WHERE {row_filter_a}),
+     sys_b AS (SELECT 'src_system_b' AS _system, {col_a_expr_b} AS col_a, {col_b_expr_b} AS col_b
+             FROM {table_b} WHERE {row_filter_b}),
+     u AS (SELECT * FROM sys_a UNION ALL SELECT * FROM sys_b)
 SELECT _system, 'col_a' AS target_column, COUNT(*) AS rows,
        ROUND(100.0 * COUNT_IF(col_a IS NULL) / COUNT(*), 2) AS null_pct, COUNT(DISTINCT col_a) AS distinct_count
 FROM u GROUP BY _system
@@ -494,8 +517,8 @@ knob-blind. Fill `Built Name (conventions)` by applying `conventions.yml` `outpu
 
 | # | Target Table (metamodel) | Built Name (per output_model) | Grade | Primary Source(s) | Source Rows | Load Strategy | Key Gap |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `plant` | dim: `dim_plant` · norm: `plant` | C (Partial) | `dff_curated.tbl_plants` + `org_organization_definitions` | 120 | FULL_MERGE | Address, ISO cert |
-| 2 | `wip_material_transaction` | dim: `fact_wip_material_transaction` · norm: `wip_material_transaction` | A (Full) | `orcy_wip_curated.mtl_material_transactions` | 168M | APPEND_ONLY | — |
+| 1 | `plant` | dim: `dim_plant` · norm: `plant` | C (Partial) | `{source}.{plant_table}` + `org_organization_definitions` | {rows} | FULL_MERGE | Address, ISO cert |
+| 2 | `wip_material_transaction` | dim: `fact_wip_material_transaction` · norm: `wip_material_transaction` | A (Full) | `{source}.{transaction_table}` | {rows} | APPEND_ONLY | — |
 | ... | | | | | | | |
 
 **Totals: X Full · Y Partial · Z Blocked · Letters: a A · b B · c C · d D · f F**
@@ -509,13 +532,14 @@ Always produce this at the end of every report:
 
 | Priority | Table to Ingest | System | Target Schema | Unblocks |
 | --- | --- | --- | --- | --- |
-| **P0** | `wip_discrete_jobs` | Oracle EBS WIP | `orcy_wip_curated` | `wip_job` qty, status, dates |
+| **P0** | `{ingest_table}` | {source system} | `{target_schema}` | `wip_job` qty, status, dates |
 | **P1** | ... | | | |
 
 Priority definitions:
-- **P0**: Unblocks a Blocked entity OR unblocks the primary natural key of a Partial entity
-- **P1**: Unblocks a significant column group (>3 columns) on an existing Partial entity
-- **P2**: Unblocks one specific column (compliance flag, ECN ref, etc.) — high business value
+- **P0**: unblocks a Blocked entity, or the primary natural key of a Partial entity
+- **P1**: unblocks a Core column (including PC) on a Partial entity. **A Core column always goes to P1 or P0, never P2**
+- **P1 (Enrichment)**: an Enrichment group of **more than 3** columns, on any entity, including Full entities
+- **P2**: one specific Enrichment column, or an Enrichment group of 3 or fewer columns
 - **P3**: Nice-to-have enrichment; low-volume table; not on critical path
 
 ---
@@ -563,7 +587,7 @@ When `model_deviation` toggles are active, the Entity Scorecard may include thes
 | # | Target Table (metamodel) | Built Name (per output_model) | Grade | Primary Source(s) | Source Rows | Load Strategy | Key Gap |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | — | `delivery_schedule` | dim: `dim_delivery_schedule` · norm: `delivery_schedule` | F (Blocked) | *(none — `drop_no_process_tables` on)* | 0 | — | DROPPED (deviation) — no bronze process table; user confirmed drop at Phase 2C gate. Recovery breadcrumb emitted for next_vibes. |
-| — | `field_event` | dim: `dim_field_event` · norm: `field_event` | C (Partial) | `fieldlink.field_events` | 42K | FULL_MERGE | Origin: NET-NEW (deviation) — bronze table not in model; user confirmed propose→build at Phase 2C gate (`allow_new_entities` on). Recorded in Gap Registry + `business_requirements.md`. |
+| — | `field_event` | dim: `dim_field_event` · norm: `field_event` | C (Partial) | `{source}.field_events` | {rows} | FULL_MERGE | Origin: NET-NEW (deviation) — bronze table not in model; user confirmed propose→build at Phase 2C gate (`allow_new_entities` on). Recorded in Gap Registry + `business_requirements.md`. |
 
 > **Rule:** A dropped element is always represented **present** in the S2T scorecard — never absent.
 > Its Grade cell holds the **real fit grade**; `DROPPED (deviation)` appears only in Key Gap as a
@@ -580,9 +604,9 @@ sibling handoff artifacts (`business_requirements.md`, `etl_detailed_spec.md`, `
 ```
 {project_folder}/docs/design/s2t_map.md
 ```
-Example: `meridian/sales_order_mvm/docs/design/s2t_map.md`
+Example: `example_co/order_mvm/docs/design/s2t_map.md`
 
-Do **not** use a dated title-case filename (e.g. `2026-07-12 - Sales Order Vibe V3 - Source-to-Target
+Do **not** use a dated title-case filename (e.g. `{YYYY-MM-DD} - {Domain} Vibe V{n} - Source-to-Target
 Mapping Report.md`) — the date/version/domain belong in the report's H1 + header block, not the
 filename. A stable name keeps the artifact re-findable across re-runs and consistent with every other
 `docs/design/` doc. Use the `templates/s2t_map.md` shell to structure the output.

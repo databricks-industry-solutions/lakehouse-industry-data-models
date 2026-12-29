@@ -1,7 +1,7 @@
 # SDP Strategy Mapping & Conventions Schema
 
-Two references the assessment needs when `etl_type: sdp_pipeline`, learned from the Meridian
-sales-order SDP hybrid run:
+Two references the assessment needs when `etl_type: sdp_pipeline`, learned from a prior
+SDP hybrid run:
 
 1. **SDP object-type mapping** — the Step 2.6 load-strategy labels don't map 1:1 to SDP objects;
    this fills the gap.
@@ -34,7 +34,7 @@ MERGE-era label to be re-interpreted at build time.
 
 ### The large mutable fact — the case that broke the old "just use an MV" answer
 
-**This is the exact question the Meridian test's tiny data hid.** A *large* fact that receives
+**This is the exact question the Example Co test's tiny data hid.** A *large* fact that receives
 **updates** (mutable, high volume) has no good MV answer — full recompute is too expensive — and a
 plain append-only Streaming Table can't apply the updates. There are **two correct primitives**,
 picked by *how the changes arrive*:
@@ -121,7 +121,7 @@ like `CHANGESET_SIZE_THRESHOLD_EXCEEDED`).
      if a surprise full recompute is unacceptable)
 ```
 
-Two calls the sales-order run had to make by hand (still true):
+Two calls a prior run had to make by hand (still true):
 - A multi-source JOIN entity (e.g. `service_order` joining 3 sources) that's append-only can be an
   **MV** — the JOIN isn't a pure append stream. (At high volume with windowed corrections, prefer a
   `REPLACE WHERE` flow over a full-recompute MV.)

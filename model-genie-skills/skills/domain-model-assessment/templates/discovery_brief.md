@@ -86,8 +86,8 @@ Run all Phase 1 inspection queries before touching any bronze source.
 {2–4 paragraph description of the domain:}
 - What business process it covers
 - Which plants / sites / geographies are in scope
-- Source systems expected (Oracle EBS modules, DFF, OLA, SAP, etc.)
-- Universal identifiers (e.g., `abl_pn`, `mpn`, employee_id, etc.)
+- Source systems expected (ERP modules, shop-floor systems, CRM, etc.)
+- Universal identifiers (e.g., `part_number`, `mpn`, employee_id, etc.)
 - Entity groups (A. Masters, B. Planning/Change, C. Execution transactions)
 - Load order (from the FK graph — parents before children)
 - Cross-domain references (real FK targets not ported to this sandbox schema)

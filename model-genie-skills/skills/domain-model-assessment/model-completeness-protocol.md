@@ -38,7 +38,7 @@ This is stronger evidence than column inspection alone.
 A V1/MVP is not the only prior art. When the **same vibe model** has already been assessed and built
 for a *different* knob combination — e.g. this domain was built once as `merge_notebook` and you are
 now assessing it for `sdp_pipeline` — that sibling build is **proven ground truth**, stronger than a
-V1 shell because it's a full, validated load of the *current* model. The sales-order SDP run had
+V1 shell because it's a full, validated load of the *current* model. A prior SDP run had
 exactly this: a populated `merge_notebook` build of the identical model + identical bronze already
 existed.
 
@@ -78,8 +78,7 @@ during profiling that **do not map to any target entity**:
 For each bronze schema searched:
   1. List ALL tables that were NOT used as a source for any V2 entity — do NOT gate on an
      absolute row count. A fixed ">10K rows" threshold silently drops real candidates in
-     small-domain datasets (the sales-order run's largest table was 22K rows; a strict >10K
-     read would have skipped `opportunity` at 3,500 rows, which was in fact a real miss).
+     small-domain datasets (a table of a few thousand rows can be a real candidate, and a fixed row-count cutoff would skip it).
   2. For each: note row count, apparent business purpose (from table name), and
      whether it represents a distinct business process vs a lookup/detail table
 ```
@@ -95,7 +94,7 @@ Categorise each unmapped table:
 | Category | Definition | Action |
 | --- | --- | --- |
 | **Candidate new entity** | Distinct business process or master not in V2 | Recommend adding to model |
-| **Missing hierarchy level** | A level of an existing dimension not represented (e.g. focus_factory between plant and work_center) | Recommend adding as dim or attribute |
+| **Missing hierarchy level** | A level of an existing dimension not represented (e.g. a cell level between site and work_center) | Recommend adding as dim or attribute |
 | **Grain extension** | Data at the same grain as a V2 entity but with additional event types (e.g. SHP/RCV beyond PROD) | Recommend broadening event_type discriminator or adding sibling entity |
 | **Cross-domain** | Belongs to another domain (e.g. finance, HR, procurement) | Note as out-of-scope; may need FK bridge |
 | **Subordinate detail** | Lookup or detail that enriches an existing entity (extra columns, not a new grain) | Recommend as source enrichment, not new entity |
@@ -128,7 +127,7 @@ Manufacturing domain example:
 | **Structural miss** | The model is *wrong* — a missing entity, wrong grain, missing hierarchy level, mistyped entity | Route to the Step 2C.4 gate; user iterates upstream or edits in place | **Yes** — the delta is a model change |
 | **Data-availability gap** | The model entity is *correct*; the bronze source simply isn't ingested yet (a Blocked entity whose only issue is "needs table X") | Straight to the **Gap & Enhancement Registry** as **DEFERRED** with the ingestion ask | **No** — no model change; a prompt would ask the vibe agent to "fix" a model that's already right |
 
-This is the sales-order lesson: 9 of that run's blocked entities were pure data-availability gaps
+This is the lesson from a prior run: 9 of that run's blocked entities were pure data-availability gaps
 (`PRCD_ELEMENTS`, `cdhdr/cdpos`, etc. not ingested) — the model was correct, so generating
 vibe-model prompts for them was noise. **Reserve prompt generation for structural misses.** A
 data-availability gap needs an *ingestion ask* (the P0–P3 registry row), not a model edit.
@@ -141,10 +140,10 @@ the evidence. (Data-availability gaps do not appear here — they're in the Gap 
 
 | # | Candidate Entity / Change | Type | Bronze Evidence | Rows | Business Process | Recommendation | Suggested next_vibes.md action |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `installed_asset` + `service_order` (+ `service_visit`, `warranty_claim`) | New domain | Entire `fieldlink` schema (4 tables) has no `sales_order` silver home | ~asset + service + warranty lifecycle | Installed-base / field-service / warranty | Add as a NEW domain — not a forced mapping into `sales_order` | "The `fieldlink` schema (installed_asset, service_order, service_visit, warranty_claim) is an installed-base / field-service / warranty lifecycle with no place in the `sales_order` model. Stand up a new `field_service` domain rather than forcing these into sales_order." |
-| 2 | `delivery_line` (true actuals) | Grain extension / new source | SAP `likp`/`lips` (delivery header/line) not yet ingested | delivery-doc grain | Outbound delivery execution (goods issue) | Bring `likp`/`lips` — replaces the schedule-line OTD proxy with real actuals | "Add a `delivery_line` fact at outbound-delivery-line grain from SAP `lips` (joined to `likp` header) to source true `actual_delivery_date` / goods-issue, replacing the `vbep.wadat` schedule-line proxy for OTD." |
-| 3 | `delivery_schedule` | Attribute enrichment / Partial | JIT flags on `vbak.is_jit` + partial schedule data in `vbep`; no dedicated scheduling-agreement extract | partial | JIT / scheduling agreements | Populate what's derivable; flag the missing scheduling-agreement source | "Model `delivery_schedule` from `vbep` schedule lines + `vbak.is_jit`, and record that full scheduling-agreement coverage requires a dedicated extract not yet in bronze (Partial until then)." |
-| 4 | Dual customer master reconciliation | Attribute enrichment | Customer mastered in both `sap_sd` (`kna1.kunnr`) and `salesforce_crm` (`account.sap_kunnr`) | 2 masters | Customer master data management | Add a cross-reference attribute; do not create two customer dims | "On `dim_customer`, add a `Salesforce_Account_Id` cross-reference resolved via `salesforce_crm.account.sap_kunnr = sap_sd.kna1.kunnr`, so the SAP-mastered customer carries its CRM identity without a second dimension." |
+| 1 | `{entity_a}` + `{entity_b}` (+ `{entity_c}`) | New domain | Entire `{source_schema}` schema has no `{domain}` silver home | ~asset + service lifecycle | {business process} | Add as a NEW domain — not a forced mapping into `{domain}` | "The `{source_schema}` schema ({entity list}) is a {business process} with no place in the `{domain}` model. Stand up a new domain rather than forcing these into it." |
+| 2 | `{fact_entity}` (true actuals) | Grain extension / new source | `{source_header}` / `{source_line}` not yet ingested | {grain} | {business process} | Bring the missing source — replaces the schedule proxy with real actuals | "Add a `{fact_entity}` fact at {grain} from `{source_line}` to source true actual dates, replacing the schedule proxy." |
+| 3 | `{schedule_entity}` | Attribute enrichment / Partial | Flag fields on `{header_table}` + partial schedule data in `{line_table}`; no dedicated extract | partial | {business process} | Populate what's derivable; flag the missing source | "Model `{schedule_entity}` from `{line_table}` + `{header_table}`, and record that full coverage requires a dedicated extract not yet in bronze (Partial until then)." |
+| 4 | Dual master reconciliation | Attribute enrichment | Master held in both `{system_a}` (`{key_a}`) and `{system_b}` (`{key_b}`) | 2 masters | Master data management | Add a cross-reference attribute; do not create two dims | "On `{dimension}`, add a `{xref_attribute}` cross-reference resolved via `{system_b}.{key_b} = {system_a}.{key_a}`, so the master carries its other-system identity without a second dimension." |
 
 ### Step 2C.4 — Human Gate (single gate; shared with Step 2.7)
 

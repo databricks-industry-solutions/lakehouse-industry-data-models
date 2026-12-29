@@ -97,57 +97,7 @@ ORDER BY p.product;
 - `type`: Master | Transactional — determines dim vs fact classification
 - `subdomain`: groups tables into FK tiers
 - `description`: authoritative intent — quote this verbatim in S2T report
-
-> **Deduplicate qualified/unqualified rows (deterministic).** A correctly scoped inventory can still
-> hold two rows for one product that differ only by `table_name` — qualified
-> (`mvm_ecm_metertocash.bill`) vs unqualified (`bill`). Key on domain / version / product: when
-> `description`, `type` and `primary_key` match, keep ONE row (prefer the unqualified `table_name`)
-> and record the duplicate's metadata as a **static-analysis finding** (not a gap). Count products
-> after dedup, so 12 products never read as 24.
-
-> **Adapt the scope columns to the actual schema.** The exact column names for domain and version
-> vary by metamodel build (`domain_id` vs `domain` vs `model_scope`; `version` vs `model_version`).
-> Inspect the `product`/`domain` columns via `information_schema.columns` first, then bind the
-> predicates. If the metamodel genuinely carries no domain or version column (single-domain,
-> single-version build), drop the corresponding predicate — but SAY SO in the report header, don't
-> silently run unscoped.
-
-**Version resolution.** If `product` (or `business`) carries a version column and
-`conventions.yml` does not pin `vibe_model.version`, default `{model_version}` to the MAX version
-present for this domain:
-```sql
-SELECT MAX(version) AS latest_version
-FROM {catalog}.{metamodel_schema}.{mm_prefix}product p
-JOIN {catalog}.{metamodel_schema}.{mm_prefix}domain d
-  ON p.domain_id = d.domain_id
-WHERE d.name = '{domain}';
-```
-> **`MAX(version)` assumes an orderable version column.** It's correct for integer/zero-padded
-> versions. If `version` is a non-numeric label (`v2`, `V10`, `2.0`), lexical `MAX` can pick wrong
-> (`'v10' < 'v2'`) — inspect distinct values first and resolve "latest" explicitly (e.g. cast the
-> numeric part, or pick from the known set) rather than trusting `MAX()`.
-
-**Record the resolved domain + version in the S2T report header** (e.g. "Metamodel: `…_metamodel`
-(V2, sales_order scope)") so the reader knows exactly which slice was assessed.
-
-### 1.3 Full Column Inventory (with FK and regex)
-
-> **Same scoping applies** — filter to this domain + the resolved version, exactly as §1.2. An
-> unscoped attribute pull on a shared metamodel returns every domain's columns across all versions.
-
-```sql
-SELECT a.product, a.attribute AS column_name, a.type, a.business_glossary_term,
-       a.value_regex, a.foreign_key_to, a.description
-FROM {catalog}.{metamodel_schema}.{mm_prefix}attribute a
-JOIN {catalog}.{metamodel_schema}.{mm_prefix}domain d
-  ON a.domain_id = d.domain_id          -- match the join key resolved in §1.2
-WHERE d.name = '{domain}'
-  AND a.version = '{model_version}'
-ORDER BY a.product, column_name;
-```
-*(If `attribute` scopes only by `product` name rather than a domain/version column, scope it to the
-product list resolved in §1.2 instead — `WHERE a.product IN (…)`.)*
-Key fields:
+- **Truncation check (deterministic).** A product `description` is truncated when its last character is not `.`, `!`, `?`, `)`, `]` or a closing quote. Report its length as a note, not as the test. For each truncated description, read the physical table's UC comment (`{catalog}.information_schema.tables` `comment` for `{schema}.{table}`). Use it as the Intent source only when that comment is itself complete, and say so in the Intent line ("from UC table comment; metamodel description truncated"). If neither source is complete, say so in the Intent line. Core membership then rests on the PK, grain, event-date and FK declarations, and a column whose Class is in doubt is Enrichment (existing rule), unless its coverage is partial (Grading Rubric, Step 1 precedence, item 4).
 - `foreign_key_to`: `{domain}.{table}.{pk_column}` — includes CROSS-DOMAIN references
   that have no physical FK in this schema. These are natural key join targets for discovery.
 - `value_regex`: allowed value patterns / enum sets — use as validation rules in mapping
@@ -220,18 +170,18 @@ against the customer's **`bronze_sources` map in `conventions.yml`** (logical so
 source system lands in — do not hard-code schema names here. Read it and build the candidate
 list from the entries whose source system matches the metamodel's systems of record.
 
-> **Meridian example profile** (the values shipped in `templates/conventions.yml` — replace per
+> **Example profile** (illustrative values; the shipped `templates/conventions.yml` holds placeholders, and a fully worked example is not shipped with the skill; replace per
 > customer). This table is illustrative; the live lookup is `conventions.yml`:
 >
 > | Source system | `bronze_sources` key → catalog.schema |
 > | --- | --- |
-> | SAP S/4HANA SD (ERP of record) | `src_sap_sd` → `meridian_bronze.sap_sd` |
-> | Salesforce CRM | `src_salesforce_crm` → `meridian_bronze.salesforce_crm` |
-> | Homegrown EDI middleware | `src_edi_gateway` → `meridian_bronze.edi_gateway` |
-> | Bolt-on RMA / returns web app | `src_returns_portal` → `meridian_bronze.returns_portal` |
-> | Field-service app | `src_fieldlink` → `meridian_bronze.fieldlink` |
+> | SAP S/4HANA SD (ERP of record) | `src_sap_sd` → `example_bronze.sap_sd` |
+> | Salesforce CRM | `src_salesforce_crm` → `example_bronze.salesforce_crm` |
+> | Homegrown EDI middleware | `src_edi_gateway` → `example_bronze.edi_gateway` |
+> | Bolt-on RMA / returns web app | `src_returns_portal` → `example_bronze.returns_portal` |
+> | Field-service app | `src_field_service` → `example_bronze.field_service` |
 >
-> Meridian's five sources share ONE catalog (the common single-catalog case). When a customer's
+> Example Co's five sources share ONE catalog (the common single-catalog case). When a customer's
 > sources span multiple catalogs (e.g. ERP in one, HR in another, a gold platform in a third),
 > each `src_{logical}` prefix simply carries its own `catalog.schema`, so cross-catalog joins
 > need no structural change — keep the per-source prefix pattern regardless.
@@ -296,7 +246,7 @@ When more than one source system can populate an entity, decide what each system
 **before** mapping columns. Two systems with the same kind of table are not necessarily copies of
 each other. Common real-world shapes:
 
-| Ownership pattern | What the data shows | Population | Role of each system |
+| Ownership pattern | What the data shows | Population | Disposition of each system |
 | --- | --- | --- | --- |
 | **Split by time** | One system's event dates stop where the other's start (a migration cutover). The old system often keeps the moved records as inactive or closed | Union of both | Both **Populate**, each for its own period |
 | **Split by population** | Same period, disjoint keys (a region, business unit, product line or acquired company per system) | Union of both | Both **Populate**, each for its own slice |
@@ -324,14 +274,27 @@ Then measure the overlap. Map the owner key across systems with the crosswalk or
   define it as "whatever the system I picked contains". A system with a larger master table (it
   kept every record, including ones moved elsewhere) is not, by that fact, the owner of all the
   activity. Check the event dates.
-- **Every schema in `conventions.yml` `bronze_sources` gets a role** for each entity it has
-  candidate tables for: Populates, Enriches, Cross-check, or **Excluded (reason)**. Never leave a
-  configured system unused without a reason. Excluding a system that owns part of a population is a
-  **decision** (Step 2C.4 gate), and the entity is graded Partial until the decision is made.
+- **Every schema in `conventions.yml` `bronze_sources` gets a disposition** for each entity it has candidate tables for: `Used · Populates`, `Used · Enriches`, `Cross-check only`, or `Rejected: reason`. Never leave a configured system unused without a reason. Excluding a system is a **decision** (Step 2C.4 gate). For a **split** pattern (by time or by population), the excluded system's share of each Core column is PC, and the entity is graded Partial while the data is absent. For a **duplicate** or **complementary** pattern, exclusion is not PC: a duplicate does not shrink the population, and an Enriching system's exclusion is an Enrichment loss (see the Partial rules in `source-to-target-mapping.md`).
+- **Every candidate table gets a disposition.** The Candidate sources table lists every table that Step 2.2 returned for the entity, including empty tables and tables the mapping does not use. Each row's Disposition is exactly one of:
+  - `Used · Populates` or `Used · Enriches`: feeds the mapping
+  - `Cross-check only`: compared against a used source; no rows are loaded from it
+  - `Rejected: {reason}`: not used. The reason cites the evidence (for example "snapshot of another table", "zero rows in the window", "different business process")
+
+  "Excluded" is retired as a disposition. A Rejected system maps to PC only when its ownership pattern is split. A table missing from the Candidate sources table fails self-audit 11.
 - Record the ownership pattern, both date ranges and the overlap result in the S2T **Candidate
-  sources** table (`Role` column) and in the report's **Source Ownership** section. Downstream steps
+  sources** table (`Disposition` column) and in the report's **Source Ownership** section. Downstream steps
   (units, time zones, key formats, sign encoding in Step 2.4d) must run on **every Populating
   system**, not only the first one.
+
+**Merge-key check (three or more systems).** When one master entity is held by three or more systems,
+add a Merge-key check table before the column mapping:
+
+| System | Table | Merge key | Key format | Matched into merge | Unmatched | Disposition |
+|---|---|---|---|---:|---:|---|
+
+Every system with a candidate table for the entity has a row. A system whose rows cannot be keyed to the
+merge is either merged through a crosswalk (its rows then route through it) or Rejected with its unmatched
+count. "Not merged" is not a disposition. Two systems are covered by the overlap test above, not by this table.
 
 ### Step 2.4 — Column Structure for Top Candidates
 For tables with confirmed row counts that match domain entities, run DESCRIBE:
@@ -370,7 +333,7 @@ must reflect what you actually found, per source.
 > `channel_code`, `unit_price`). It is **NOT** the bronze source column name — the actual bronze
 > column is very often different (`result`, `vtweg`, `list_price`) or absent. Writing the target
 > name into the S2T "Source" position is what caused **76% of files to be rewritten** at build time
-> in the sales-order SDP run. Reconcile the two names here, once, against the real schema.
+> in a prior SDP run. Reconcile the two names here, once, against the real schema.
 
 For every mapped entity, after Step 2.4 has the actual `information_schema.columns` list for its
 source table(s):
@@ -539,6 +502,21 @@ each affected column's `Transformation`.
 **D. Keys joined across systems.**
 For every key used to join records from different systems — IDs typed into a downstream system by a
 person or an export, external references, IDs mapped through a crosswalk:
+
+   **Key-format sweep (section D, before item 1; every cross-system key).** A customer-entered or externally typed key is a column that a person or an outside party types, pastes, scans or imports (reference numbers, account numbers, serials keyed by hand, payment or remittance references, purchase or contract references), **and** that a join across systems uses. Enumerate every such key: (a) each cross-source FK (Step 2.7 (e)) and each column a crosswalk or key map reads; (b) each customer-entered or externally typed reference used in such a join, even when its source looks clean. Each enumerated key gets one row in the S2T "Cross-system key sweep" table. A clean key still gets a row ("one format, 0 unmatchable").
+   **Cap:** profile at most **N = 20** key columns per run, ranked by the number of entities that join through them, then by typed-ness. A key over the cap is recorded as **"not swept"** in the Remaining list. The item stays open until it is swept or accepted (self-audit 17). It is never silently dropped.
+   **Cost and shape:** one scan per source table, not one query per key. Stack the table's key columns into rows and compute the format class in the same pass:
+   ```sql
+   SELECT key_name, LENGTH(key_value) AS len,
+          regexp_extract(key_value, '^([^0-9]*)', 1) AS prefix,
+          key_value RLIKE '^0' AS leading_zero, COUNT(*) AS n
+   FROM {catalog}.{schema}.{table}
+   LATERAL VIEW stack({k}, '{key_a}', CAST({key_a} AS STRING), '{key_b}', CAST({key_b} AS STRING)) s AS key_name, key_value
+   GROUP BY key_name, len, prefix, leading_zero;
+   ```
+   The sweep runs once per (system, key column). A key that several entities join through is profiled once and its result is reused.
+   batched UNION ALL, as Step 2.3b already does.
+
 1. Profile the format mix:
    ```sql
    SELECT length({key_col})                        AS len,
@@ -571,6 +549,11 @@ person or an export, external references, IDs mapped through a crosswalk:
 4. Record a normalization rule per format (strip prefix, left-pad, trim) and size the **unmatched
    bucket**. A non-zero unmatched bucket becomes a P-item; never an inner join that drops the rows
    silently.
+5. **Report the leftovers, not a verdict.** For every crosswalk or key map used, emit one row per object
+   type: Crosswalk · Object type · Needing it · Matched via crosswalk · Matched via fallback (rule) ·
+   Matched nothing · Unmapped share · Downstream effect (duplicate silver rows, orphan FK rows) · P-item.
+   Never write "none unresolved", "all keys resolved" or "0 unmapped" when any row used the fallback. Write
+   the counts instead: "N matched through the fallback rule; M matched nothing (X% of Y needing it)."
 
 **E. Sign and number encoding.**
 Amounts stored as text may carry the sign in a trailing minus (`125.00-`), parentheses (`(125.00)`),
@@ -610,7 +593,7 @@ already turned up a problem.
 
 ### Step 2.5 — Gold Schema Check (Do This Before Any Ingestion Ask)
 Before writing a gap/blocked entry, check the production gold catalog (`catalogs.gold`
-from `conventions.yml` — `manufacturing_gold_vibe` in the Meridian profile):
+from `conventions.yml` — `example_gold` in the Example Co profile):
 ```sql
 SELECT table_schema, table_name, table_type
 FROM {gold_catalog}.information_schema.tables   -- conventions.yml catalogs.gold
@@ -619,7 +602,7 @@ WHERE LOWER(table_schema) LIKE '%{domain}%'
    OR LOWER(table_name) LIKE '%{keyword}%'
 ORDER BY table_schema, table_name;
 ```
-Gold tables frequently contain source data (o9 supply plans, aggregated actuals) that was
+Gold tables frequently contain source data (planning-system supply plans, aggregated actuals) that was
 processed but never re-ingested to bronze. Finding a gold table can demote a Blocked grade
 to Partial without any new ingestion work.
 
@@ -822,7 +805,7 @@ orphans" for an FK unless every Populating system was tested.**
 systems).** Assertion (d) assumes parent and child sit in the same bronze schema. The FKs that
 actually fail in production are **cross-source** — the child and parent are mastered in different
 systems with different ID vocabularies, and the join runs through a *bridge column*, not a shared
-key. In the sales-order run these were the real breakage points:
+key. In a prior run these were the real breakage points:
 - `order.quotation_id` resolves via `quote.converted_order_number → vbak.vbeln` (CRM → SAP)
 - `return_order.order_id` resolves via `rma_request.original_order_number → vbak.vbeln` (Portal → SAP)
 - `edi_order_message.order_id` resolves via `edi_message_log.order_number → vbak.vbeln` (EDI → SAP)
@@ -855,7 +838,7 @@ Interpret cross-source resolution rates by *design intent*, not against a 100% b
   `order → quotation` resolving at ~20% is the business truth, not a defect. State the expected
   rate in the finding.
 - A **0% / near-0%** rate on a relationship that *should* resolve is the real signal — usually a
-  vocabulary gap (portal reason codes `DMG/WRONG/WARR` never map to SAP `augru`) or a wrong bridge
+  vocabulary gap (portal reason codes `code_a/code_b/code_c` never map to SAP `augru`) or a wrong bridge
   column. That becomes a decision (accept NULL FK, or build a mapping table) at the Step 2C.4 gate.
 
 Record each cross-source FK with its bridge column, the two systems, the observed `pct_resolved`
@@ -944,9 +927,9 @@ Output a findings table; contradictions flow to the **same** human gate as Phase
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | (example) `wip_job` | Grain (a) | one row per `WIP_ENTITY_ID` | `WIP_ENTITY_ID` repeats across `ORGANIZATION_ID` | Yes | vibe-model prompt: "Correct `wip_job` natural key to composite `WIP_ENTITY_ID + ORGANIZATION_ID`; grain is one row per job per org." |
 | 2 | (example) `oee_record` | Type (b) | `Master` | append-only, `pct_mutated ≈ 0`, event-shaped | Yes | vibe-model prompt: "Reclassify `oee_record` from Master to Transactional — it is an append-only reading event." |
-| 3 | (example) `routing_operation` | FK (d) | FK to `routing` resolves 1:many | 12% unresolved children | Yes | in-place Genie-Code edit: fix `foreign_key_to` join column, OR prompt if a bridge entity is needed |
-| 4 | (example) `return_order` | Cross-source FK (e) | `order_reason_id` resolves to SAP `augru` | 0% — portal codes `DMG/WRONG/WARR` unmapped to SAP vocab | Yes (unexpected 0%) | decision: accept NULL FK (P1), or build a portal→SAP reason mapping table |
-| 5 | (example) `order` | Cross-source FK (e) | `quotation_id` resolves CRM→SAP | ~20% resolved (only converted quotes) | No — expected | none; ~20% is the business conversion rate, record as expected |
+| 3 | (example) `routing_operation` | FK (d) | FK to `routing` resolves 1:many | 10% unresolved children | Yes | in-place Genie-Code edit: fix `foreign_key_to` join column, OR prompt if a bridge entity is needed |
+| 4 | (example) `return_order` | Cross-source FK (e) | `order_reason_id` resolves to SAP `augru` | 0% — portal codes `code_a/code_b/code_c` unmapped to SAP vocab | Yes (unexpected 0%) | decision: accept NULL FK (P1), or build a portal→SAP reason mapping table |
+| 5 | (example) `order` | Cross-source FK (e) | `quotation_id` resolves CRM→SAP | about 20% resolved (only converted quotes) | No — expected | none; ~20% is the business conversion rate, record as expected |
 | 6 | (example) `warranty_claim` | Source-process fit (g) | claims filed, adjudicated, paid | only source is service visits flagged warranty; same table is also the grain source for `service_visit` | Yes (proxy) | grade Blocked (proxy source only); keep visits as a cross-check source; ingestion ask = the warranty/claims system |
 
 **Do NOT auto-correct.** Present the evidence (counts, pct) and the suggested disposition; the
@@ -978,6 +961,15 @@ Record the grade per cross-domain FK in the S2T report so the build knows which 
 This turns "43 cross-domain FKs noted and moved on" into an actionable, graded list. In `normalized`
 mode all three are nullable by convention (no `-1` sentinel); the grade still tells the build and
 the downstream validation skill what NULL rate is *expected* vs a real orphan.
+
+**Next domain (informational, for the Executive Summary).** Derive it from this step's output and the
+Step 2.2 search:
+1. Candidates are the unique cross-domain parent products graded **Deferred** above (the parent exists but
+   is empty). The parent's domain comes from the metamodel.
+2. Keep only candidates for which bronze holds candidate tables (the Step 2.2 search finds sources for the
+   parent entity).
+3. Rank by the number of Deferred FKs in this domain that the candidate would unblock. Break ties by the
+   candidate's count of sourced entities, then by the smaller domain.
 
 > **Next — Phases 2B & 2C** continue in `model-completeness-protocol.md`: inventory any existing
 > V1/MVP or sibling-variant build (2B), then run the reverse coverage check and the shared human

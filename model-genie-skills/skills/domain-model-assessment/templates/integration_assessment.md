@@ -4,7 +4,7 @@ customer: {customer}
 use_case: {Domain} Vibe V{version} — Integration Assessment
 type: architecture_decision
 created: {YYYY-MM-DD}
-author: Genie Code
+author: "{author}"   # default: domain-model-assessment; the caller may supply a value
 ---
 
 # {Domain} Vibe V{version} — Integration Assessment
@@ -112,4 +112,4 @@ Risk: {what could go wrong}
 
 ---
 
-*Analysis by Genie Code — {date}. All data profiled read-only.*
+*Analysis by {author} — {date}. All data profiled read-only.*

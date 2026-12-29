@@ -11,7 +11,7 @@
 # conventions below are generic best practice — KEEP them; only the identifiers
 # (customer, domain, catalogs, bronze schemas, source-system enum) are placeholders
 # to swap out. For a FULLY-WORKED example profile see the repo-root
-# `templates/conventions.yml` (the Meridian example) and the six overlay templates
+# `templates/conventions.yml` (a fully worked example profile, not shipped with the skill) and the six overlay templates
 # in `templates/conventions-variants/` (the etl_type × output_model matrix).
 #
 # RULE FOR GENERATORS: catalogs/schemas are RUNTIME PARAMETERS, not literals and
@@ -22,8 +22,8 @@
 # into generated SQL. See etl-development-framework/deployment-and-dab.md.
 # =============================================================================
 
-customer: <CUSTOMER_SLUG>   # short slug, used in project/skill context
-domain: <DOMAIN>            # the domain this project covers, e.g. sales_order
+customer: <CUSTOMER_SLUG>   # short slug, e.g. example_co (Example Co profile); used in project/skill context
+domain: <DOMAIN>            # the domain this project covers, e.g. order
 
 # --- Output model (THE shape knob) -------------------------------------------
 #   normalized  -> (DEFAULT) faithful 3NF port of the vibe model: product names,
@@ -77,7 +77,7 @@ catalogs:
 # `silver_pattern` names the WRITE/LAND schema for built silver. Keep it distinct
 # from `vibe_model.schema` so built tables never collide with the model.
 schemas:
-  silver_pattern:  "{domain}_silver"       # WRITE target schema, e.g. sales_order_silver
+  silver_pattern:  "{domain}_silver"       # WRITE target schema, e.g. order_silver
   gold_pattern:    "{domain}_gold"
   sandbox_pattern: "{domain}_{layer}_{project}"
 
@@ -109,7 +109,7 @@ bronze_sources:
 # In ALL modes: metadata/audit column casing (_lower_snake) + the -1 FK default apply.
 # See etl-development-framework/naming-standards.md "⚠️ Precedence & key strategy by mode".
 naming:
-  table_case: lower_snake                # dim_customer, fact_sales_order_line  (dimensional)
+  table_case: lower_snake                # dim_customer, fact_order_line  (dimensional)
   dim_prefix: "dim_"                     # dimensional mode (+ hybrid gold) only
   fact_prefix: "fact_"                   # dimensional mode (+ hybrid gold) only
   bridge_prefix: "bridge_"               # dimensional mode (+ hybrid gold) only

@@ -84,7 +84,7 @@ seeds and *overrides* the derivation instead of forcing the agent to guess grain
 | Silver cannot support it (grain/dim/measure has no source) | **Never drop it** — record a gold gap using the canonical two-axis scheme (see Step G5: cause = *missing-data*/*missing-design*, priority P0–P2) with the unblock action |
 
 **If no brief is provided**, fall back to KPI-inference from `business_requirements.md` + the domain
-narrative (what the sales-order run did) — but say so explicitly in the assessment header, because an
+narrative (what a prior run did) — but say so explicitly in the assessment header, because an
 inferred requirement set is weaker evidence than a stated one. Prompt the user once: *"Do you have
 known gold grains/dimensions/KPIs the business needs? Providing them now produces a sharper star than
 inferring from silver."*
@@ -180,7 +180,7 @@ A dimension is **conformed** when the same dim serves multiple facts with identi
 ### Conformed Dimension Resolution (cross-domain)
 
 Gold dims frequently need enrichment from *other* domains. Decide, per dim, using this framework —
-and record the decision (this was the single most-improvised call in the sales-order run):
+and record the decision (this was the single most-improvised call in a prior run):
 
 | Situation | Decision | Action |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ explicitly, because a production conformed dim is usually 15–30 columns.
 
 The fact side gets example JOIN SQL (output rule below); dimensions need the same rigor, because a
 dim's silver source is often **not** 1:1 to the dim grain. These were the two most-improvised calls
-on the sales-order gold build — the assessment must decide them, not the builder:
+on a prior gold build — the assessment must decide them, not the builder:
 
 - **Dedup dimension (silver source coarser than the dim grain).** When the dim is sourced from a
   table that has *multiple rows per dim key* — `dim_customer` built from `order_partner` (many order
@@ -233,7 +233,7 @@ Use a bridge (vs denormalizing onto the fact) when:
 - There is a genuine **M:N** relationship (order ↔ promotion).
 
 **Grain-mismatch warning (learned the hard way):** if the bridge is at a *coarser* grain than the
-fact (e.g. `bridge_order_partner` at order-header grain, `fact_sales_order_line` at line grain),
+fact (e.g. `bridge_order_partner` at order-header grain, `fact_order_line` at line grain),
 document the join key explicitly (`join on order_id, NOT line_id`) or the build will fan out the
 fact. State the fan-out risk and the correct join in the bridge spec.
 
@@ -306,7 +306,7 @@ automatic:*
     is unacceptable). A full-recompute MV over a billion-row fact every run is the exact anti-pattern
     the silver framework forbids — it applies at gold too.
 - **State the fact's row tier + chosen object type in the assessment**, per fact — do not write "all
-  gold facts are MVs." (For a *small* domain like the Meridian test — every fact < 25K rows — MV is
+  gold facts are MVs." (For a *small* domain like the Example Co test — every fact < 25K rows — MV is
   the right answer for all of them; that's the low-volume case, not a general law.)
 
 See `sdp-strategy-mapping.md` "Gold tier".
@@ -358,7 +358,7 @@ passthrough** (dedup or multi-source UNION, per Step G3). Prose descriptions for
 reverse-engineer them; spell them out. Examples:
 
 ```sql
--- fact_sales_order_line — line grain
+-- fact_order_line — line grain
 SELECT ol.order_line_id AS Order_Line_Key, o.Order_Number, ...
 FROM   silver.order_line ol
 JOIN   silver.order o        ON ol.order_id = o.order_id          -- header attrs (denormalized)
