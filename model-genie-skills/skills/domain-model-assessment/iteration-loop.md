@@ -8,7 +8,7 @@ The user will return with one or more of these triggers, each requiring a differ
 ## Trigger Types & Response Protocol
 
 ### Trigger A — New Ingestion Landed
-User says: "I've added `wip_discrete_jobs` to `orcy_wip_curated`" or "the Windchill export is in bronze now."
+User says: "I've added `production_jobs` to `{source_schema}`" or "the PLM export is in bronze now."
 
 Response protocol:
 1. Profile the new table (row count, columns, date range) — one `executeCode` call
@@ -150,11 +150,11 @@ supports the entity).
 
 | Priority | Type | Entity | Column(s) affected | Missing source / found source | Unblock or add action | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| P0 | Blocked entity | `wip_job` | ordered_qty, status, dates | `wip_discrete_jobs` missing from `orcy_wip_curated` | Request EBS WIP team to add | DEFERRED |
-| P0 | Blocked entity | `serial_unit` | All columns | `mtl_serial_numbers` not ingested | Request INV team to add | DEFERRED |
-| P1 | Significant column group | `plant` | address, ISO cert, DFF flag | No bronze source | Manual reference data load | OPEN |
-| P2 | Single column | `manufacturing_bom_line` | pfas_flag, rohs_flag | Compliance domain not in lake | Await compliance domain V2 | DEFERRED |
-| P3 | Enrichment | `routing_operation` | operation_code text | `bom_standard_operations` not in bronze | Nice-to-have; add if available | DEFERRED |
+| P0 | Blocked entity | `wip_job` | ordered_qty, status, dates | `production_jobs` missing from `{source_schema}` | Request the source owner to add | DEFERRED |
+| P0 | Blocked entity | `serial_unit` | All columns | `{source_table}` not ingested | Request the source owner to add | DEFERRED |
+| P2 | Enrichment group | `plant` | address, ISO cert, compliance flag | No bronze source | Manual reference data load | OPEN |
+| P2 | Single column | `{entity}` | {flag_a}, {flag_b} | {domain} not in lake | Await {domain} V2 | DEFERRED |
+| P3 | Enrichment | `routing_operation` | operation_code text | `{reference_table}` not in bronze | Nice-to-have; add if available | DEFERRED |
 | P2 | **Model addition** (bronze→model) | *(new)* `lot_genealogy` | parent/child lot links | `mtl_lot_relationships` present, no model entity | Propose new entity; surface in `next_vibes.md` | OPEN |
 
 **Rules:**
@@ -224,8 +224,8 @@ of the S2T report (pick one and keep it authoritative). Format:
 
 | ID | Date | Entity / Gap | Decision | Rationale |
 | --- | --- | --- | --- | --- |
-| HG-1 | 2026-07-19 | `opportunity` | DEFERRED — out of Phase 1 scope | CRM pipeline analytics not required yet |
-| HG-4 | 2026-07-19 | `order` type tension | ACCEPTED | `Transactional` convention covers lifecycle records |
+| HG-1 | {date} | `{entity}` | DEFERRED — out of Phase 1 scope | {rationale} |
+| HG-2 | {date} | `{entity}` type tension | ACCEPTED | `{convention}` covers lifecycle records |
 
 **Rules:**
 - Each new pass **reads** this artifact first and **appends** to it — never starts from a blank
@@ -259,6 +259,15 @@ At exit, produce a final **Domain Readiness Summary** with:
     Source decisions {D#, …} wait for the build gate."
   - `blocked`: "Answer source decisions {D#, …} / land ingestion asks {P#, …}, then build."
   - `ready_to_build`: "Answer the remaining source decisions, then start the build."
+
+  The **Next domain** line is **informational**. It sits under its own label, after the recommended next
+  step. It is not part of the verdict rule and does not replace or extend the recommended next step:
+  - `**Next domain (informational):** {domain}. Its parents {parent list} are empty here and bronze holds
+    sources for them. Unblocks {n} Deferred FKs in this domain. Assess it after this domain's next vibes,
+    then re-run this assessment.`
+  - If no candidate qualifies: `**Next domain (informational):** none identified. No Deferred parent has
+    bronze sources.`
+  Derivation: `discovery-protocol.md` Step 2.8 ("Next domain").
 
   Never write "resolve D1–D3" for structure decisions. Name the vibes that resolve them.
 - Final scorecard: X Full · Y Partial · Z Blocked / Deferred
@@ -301,7 +310,7 @@ using discovery context:
 | 2. Source Systems | All confirmed bronze schemas from S2T report + any gold sources (with row counts) |
 | 3. Business Entities | All buildable entities from scorecard (entity name, DIM/FACT type from FK graph tiers, natural key from S2T key derivation, source table) |
 | 4. Key Metrics & KPIs | Derived from Gold re-platform plan (if exists): e.g. Schedule_Compliance, OEE%, production_actuals monthly qty |
-| 5. Consumers | Known downstream consumers: DFF dashboards, Genie spaces, gold MVs, other models |
+| 5. Consumers | Known downstream consumers: shop-floor dashboards, Genie spaces, gold MVs, other models |
 | 6. Refresh & SLA | Default: daily batch; infer from source freshness patterns |
 | 7. Non-Functional | Volume estimates from row counts; PII = none for manufacturing; retention = current state (Type 1) |
 | 8. Out of Scope / Deferred | DEFERRED entities from the Gap & Enhancement Registry — listed as future enhancements with their unblock action, **NOT silently dropped**. Also set `output_model` + `scd_strategy` in §1. |

@@ -27,7 +27,7 @@ Ask these questions in order. Read the explainer text to the user before each qu
 ### 3.1 Customer and domain
 
 Ask for:
-- `customer` — a short slug (e.g. `acme`, `bridgestone`).
+- `customer` — a short slug (e.g. `acme`, `example_co`).
 - `domain` — the domain being assessed (e.g. `field_service`, `order_management`).
 
 ### 3.2 `output_model`
@@ -108,9 +108,7 @@ Once all questions are answered:
 1. **Seed** from this skill's `templates/conventions.yml` — the basic, generic seed shipped
    *inside* the skill (skill-relative path: `domain-model-assessment/templates/conventions.yml`),
    so it resolves even when the skill is installed flat. Preserve its comments; do not strip them.
-   Fill the `<PLACEHOLDER>` values from Section 3. (For a fully-worked reference, the repo-root
-   `templates/conventions.yml` carries the Meridian example profile — repo-root assets are **not**
-   shipped with the skill, so use the skill-local seed at bootstrap time.)
+   Fill the `<PLACEHOLDER>` values from Section 3. (A fully worked example profile exists outside the skill. It is not shipped with the skill, so use the skill-local seed at bootstrap time.)
 2. **Apply** the mode-specific overlay for keys specific to the chosen mode (e.g. SDP pipeline
    topology, dimensional naming) **when available**. These overlays live at the repo root under
    `templates/conventions-variants/{etl_type}.{output_model}.yml` and are reference material — they

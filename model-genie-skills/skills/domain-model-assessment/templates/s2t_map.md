@@ -4,7 +4,7 @@ customer: {customer}
 use_case: {Domain} Vibe V{version} — Source-to-Target Mapping Report
 type: discovery_report
 created: {YYYY-MM-DD}
-author: Genie Code
+author: "{author}"   # default: domain-model-assessment; the caller may supply a value
 ---
 
 # {Domain} Vibe V{version} — Source-to-Target Mapping Report
@@ -21,11 +21,11 @@ author: Genie Code
 
 | Grade | Meaning |
 |---|---|
-| **Full** | PK derivation clear; every Core column (key, grain, event dates, measures, status, intra-domain FKs) sourced across the full population; no named column group wholly unsourced |
-| **Partial** | Key sourceable, but a Core column, a named column group, or part of the expected population has no source |
+| **Full** | PK derivation clear; every Core column (key, grain, event dates, measures, status, intra-domain FKs) sourced across the full population; every mandatory intra-domain FK resolves across it. Enrichment coverage sets the letter only |
+| **Partial** | Key sourceable, but a Core column is unsourced for the full population, including PC (sourced for only part of it, with its covered share stated) |
 | **Blocked** | No viable bronze/silver/gold source for the key, OR the only source is a proxy that records a different process; requires new ingestion before ETL can run |
 
-Each grade line leads with a mechanical letter (A–F, see the `### Letter grade` table in `source-to-target-mapping.md`) and the gate, then reports `Core n/n · Enrichment n/n (pct%) · n Deferred FK`. Deferred FKs (cross-domain parent exists but is empty) and Technical columns never count against the grade.
+Each grade line leads with a mechanical letter (A–F, see the `### Letter grade` table in `source-to-target-mapping.md`) and the gate, then reports `Core n/n sourced · PC: … · Enrichment n/n (pct%) · n Deferred FK`. Deferred FKs (cross-domain parent exists but is empty) and Technical columns never count against the grade.
 
 ---
 
@@ -58,7 +58,15 @@ resolved via the Step 2.6.0 fast-exit.*
 |---|---|---|---|---|---|
 | `{entity}` | `{system_a}`, `{system_b}` | {split by time / split by population / duplicate / complementary} | {a: min–max · b: min–max} | {no shared owner-months / n shared} | {union / one system: reason} |
 
-*Every `bronze_sources` schema needs a role per entity it has candidate tables for. An Excluded system that owns part of a population is a decision, and the entity stays Partial until it's made.*
+*Every `bronze_sources` schema needs a disposition per entity it has candidate tables for. A Rejected system in a split pattern (by time or by population) is PC, and the entity stays Partial while the data is absent. A Rejected duplicate or complementary system is not PC.*
+
+### Merge-key check — from Step 2.3b (three or more systems)
+
+*Required when one master entity is held by three or more systems. Every system with a candidate table for the entity has a row. "Not merged" is not a disposition.*
+
+| System | Table | Merge key | Key format | Matched into merge | Unmatched | Disposition |
+|---|---|---|---|---:|---:|---|
+| `{system}` | `{catalog}.{schema}.{table}` | {key} | {format} | {N} | {N} | {Used · Populates / Used · Enriches / Cross-check only / Rejected: reason; or merged through crosswalk {name}} |
 
 ### Value Semantics — from Step 2.4d
 
@@ -72,6 +80,14 @@ resolved via the Step 2.6.0 fast-exit.*
 | Cross-system key (D) | `{system}` | `{key_col}` | `{format mix; match rate per format; crosswalk coverage}` | `{normalization per format}` | `{unmatched bucket n (P-item)}` |
 | Sign / number (E) | `{system}` | `{amount_col}` | `{trailing minus / parens / cents}` | `{parse rule}` | `{—}` |
 | Code vocabulary (F) | `{system}` | `{code_col}` | `{distinct codes per system; overlap; crosswalk table + coverage}` | `{map to one vocabulary via crosswalk / confirmed CASE}` | `{codes with no mapping n (P-item)}` |
+
+### Cross-system key sweep — from Step 2.4d section D, before item 1
+
+*One row per enumerated cross-system key (every cross-source FK and every crosswalk key, plus customer-typed references used in a join). A clean key still gets a row ("one format, 0 unmatchable"). Keys over the cap of N = 20 are listed as "not swept" in Remaining before handoff.*
+
+| Key (system.table.column) | Typed by | Format classes (n · share) | Expected format | Matched to parent | Match rate | Unmatchable share | P-item |
+|---|---|---|---|---|---:|---:|---|
+| `{system}.{table}.{column}` | {customer-entered / export / crosswalk / FK} | {len/prefix/leading-zero classes with counts} | {expected format} | `{parent.key}` | {%} | {%} | {P-item or —} |
 
 ### V1/MVP — proven mappings already established
 
@@ -111,13 +127,15 @@ Skip / Defer:
 
 ### 1. `{table_name}` — {Short title}
 
-**Intent** *(from vibe_metamodel_product.description)*: {verbatim}
+**Intent** *(from vibe_metamodel_product.description; or from UC table comment, marked as such when the description is cut off)*: {verbatim}
 
 **Candidate sources**
 
-| Source | Rows | Event date range | Role | Why it fits |
+| Source | Rows | Event date range | Disposition | Why it fits |
 |---|---|---|---|---|
-| `{catalog}.{schema}.{table}` | {N} | {reason} |
+| `{catalog}.{schema}.{table}` | {N} | {date range} | {Used · Populates / Used · Enriches / Cross-check only / Rejected: reason} | {evidence} |
+
+*Every table Step 2.2 returned for the entity appears here, including empty tables and tables the mapping does not use. Each row has exactly one disposition.*
 
 **Column mapping**
 
@@ -139,10 +157,8 @@ Skip / Defer:
 
 | Column | System | Role | Source table.column | Rows | Null % | Distinct | FK orphans | Note |
 |---|---|---|---|---:|---:|---:|---:|---|
-| `bill_date` | `src_oracle_ccb` | populates | `{catalog}.ridgeline_oracle_ccb.ci_bill.BILL_DT` | 112,665 | 0.0 | 707 | — | |
-| `bill_date` | `src_sap_isu` | populates | `{catalog}.ridgeline_sap_isu.erch.ABRDATS` | 10,122 | 0.0 | 162 | — | |
-| `meter_id` | `src_oracle_ccb` | populates | `{catalog}.ridgeline_oracle_ccb.ci_bseg.MTR_ID` | 112,665 | 0.0 | 5,690 | 0 | |
-| `meter_id` | `src_sap_isu` | populates | `{catalog}.ridgeline_sap_isu.erch.GERAET` | 10,122 | 0.0 | 1,640 | 12 | 12 rows reference SAP devices with no keymap row |
+| `{column}` | `src_system_a` | populates | `{catalog}.{schema_a}.{table_a}.{column_a}` | {N} | {%} | {N} | — | |
+| `{column}` | `src_system_b` | populates | `{catalog}.{schema_b}.{table_b}.{column_b}` | {N} | {%} | {N} | {N} | {note, e.g. rows with no key-map match} |12 rows reference SAP devices with no keymap row |
 
 *One system per row, that system's own table.column, `FK orphans` on every FK column (0 included), `Note` only
 when something needs explaining. Omitted when no column requires per-source profiling.*
@@ -155,7 +171,7 @@ overlay surrogate). Natural key: {col1} [+ {col2}] — the idempotent reload anc
 
 **Row filter**: {exclusion rule from Step 2.4d C, or "none (probed: no exclusion columns)"}
 
-**Grade: {A–F} ({Full|Partial|Blocked}) · Structure: {Sound|Review|Rework} ({D#, Vibe n})** — Core {n}/{n} sourced · Enrichment {n}/{n} ({pct}%) · {n} Deferred FK · {one-sentence reason}
+**Grade: {A–F} ({Full|Partial|Blocked}) · Structure: {Sound|Review|Rework} ({D#, Vibe n})** — Core {n}/{n} sourced · PC: {column and covered share, or none} · Enrichment {n}/{n} ({pct}%) · {n} Deferred FK · {one-sentence reason}
 
 <!-- Structure is mechanical: derive it from pending_decisions.md and next_vibes.md (source-to-target-mapping.md "Structure"). The parentheses list the driving decision IDs / vibe priorities; omit them for Sound. -->
 
@@ -178,14 +194,16 @@ non-zero result; each one is also an `FK_ORPHAN` row in the Gap Registry.*
 |---|---|---|---|---|
 | `{entity}` | `{column}` | {tier} | {tier} | {what changed} |
 
-## Crosswalk Coverage — from Step 2.4d D.3
+## Crosswalk Coverage — from Step 2.4d section D, item 3
 
-*Required when a key-map / crosswalk bridges two systems. "Moved but unmapped" vs "new" is decided by the D.3 tests,
+*Required when a key-map / crosswalk bridges two systems. "Moved but unmapped" vs "new" is decided by the crosswalk tests (Step 2.4d section D, item 3),
 never assumed.*
 
-| Crosswalk | Objects needing it | Mapped | Secondary match | Unmapped: moved | Unmapped: new | Rule |
-|---|---:|---:|---:|---:|---:|---|
-| `{keymap}` ({system_a}→{system_b}) | {N} | {N} | {N} | {N} | {N} | {keymap first, secondary-match fallback, source-scoped key for new} |
+| Crosswalk | Object type | Needing it | Matched via crosswalk | Matched via fallback (rule) | Matched nothing | Unmapped share | Downstream effect | P-item | Mapped | Secondary match | Unmapped: moved | Unmapped: new | Rule |
+|---|---|---:|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---|
+| `{keymap}` ({system_a}→{system_b}) | {object type} | {N} | {N} | {N} | {N} | {%} | {duplicate silver rows / orphan FK rows / none} | {P-item} | {N} | {N} | {N} | {N} | {keymap first, secondary-match fallback, source-scoped key for new} |
+
+*One row per object type. Never write "none unresolved", "all keys resolved" or "0 unmapped" when any row used the fallback. Write the counts instead: "N matched through the fallback rule; M matched nothing (X% of Y needing it)."*
 
 ---
 
@@ -234,4 +252,4 @@ Defer until ingestion ask fulfilled: {Blocked entities}
 
 ---
 
-*Report generated by Genie Code — {date}. All reads against {catalogs}.*
+*Report generated by {author} — {date}. All reads against {catalogs}.*

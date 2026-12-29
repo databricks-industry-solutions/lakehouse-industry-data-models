@@ -4,6 +4,37 @@ All notable changes to the vibe-model-skills suite are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the suite
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+Target: 0.7.0. Assessment grading rules and report coverage in `domain-model-assessment`. The skill and the app ship together, because the app's caller prompt and `grading.py` read the same rules (see the relabel note). In the skill, the grade line gains a PC clause and the app's caller template gains Structure and PC clauses in the app PR. No JSON field, gate value or section name that the app ingests changes. The one new value is `gap_type` = `PARTIAL_POPULATION` in `gaps[]`, for PC columns.
+
+### Added
+- candidate-source dispositions (`Used · Populates` / `Used · Enriches` / `Cross-check only` / `Rejected: reason`), with every table Step 2.2 returned given a row
+- merge-key check when one entity is held by three or more systems
+- key-format sweep over every cross-system key. One scan per source table, format classes computed in the same pass, capped at 20 key columns per run. Keys over the cap are listed as not swept and stay open until swept or accepted
+- crosswalk leftovers reported per object type, with fallback and unmatched counts
+- informational Next domain line in the Domain Readiness Summary, outside the verdict and the recommended next step
+- deterministic cut-off description check (a description whose last character is not `.`, `!`, `?`, `)`, `]` or a closing quote is truncated), with the UC table comment as a fallback source only when that comment is complete. Critical Rule 3 exception
+- `scripts/check_assessment_rules.py` (stdlib). It parses the letter table and the grading rules from the skill text, evaluates the grading cases in `examples/assess-grading-fixtures/cases.json`, and checks Blocked-clause parity, banned phrases, self-audit numbering, the grade-line format and the dataset guard. `--app-prompt` checks the app's caller prompt and is expected to fail until the app PR
+
+### Changed
+- the fit-grade gate reads Core only. Enrichment coverage sets the letter and never Full, Partial or Blocked
+- letter D is Partial only. A Partial gate always carries D
+- a Core column sourced for part of the expected population is PC: Partial, with its coverage stated and recorded as a gap (`gaps[]`, `PARTIAL_POPULATION`, and a P1 Gap Registry row)
+- an excluded or omitted split-pattern Populating system (split by time or by population) is PC for its Core columns. Duplicate and complementary exclusions are not PC. Accepting the exclusion at Step 2C.4 sets the gap status to `ACCEPTED` and does not change the grade, except for a scope decision that re-bases the population
+- a mandatory FK sourced for only part of the population is PC. Orphan values (present but not matching the parent) are `FK_ORPHAN` gaps and do not change the gate. NULLs inside a sourced column are not PC
+- P-levels: a Core column (including PC) always goes to P1 or P0; an Enrichment group of more than 3 columns is P1; 3 or fewer is P2
+- skill templates use a neutral `"{author}"` (default `domain-model-assessment`) instead of "Genie Code". The operational "edit in place via Genie Code" wording is unchanged
+- **Read-time letter relabel.** For a Partial gate the app's letter is now D. Stored results with a complete Core set show D on read where they showed C before. The gate is unchanged, and stored runs are not regraded. Re-run the assessment to see new grades
+- not in 0.7.0: the `change_type` next-vibe action (held until its apply path is verified)
+
+### Fixed
+- the grade rubric made an Enrichment group a reason for Partial while also describing Enrichment as coverage only
+- dataset scrub in `domain-model-assessment` (12 files): customer names, run figures, and customer-specific table, schema and column names are removed or replaced by `{placeholder}` values. The example values left in the skill are illustrative. The shipped `templates/conventions.yml` holds placeholders, and a fully worked example profile is not shipped with the skill. Generic industry and vendor-standard names are kept where they illustrate SQL (for example `wip_job`, `vbak`, `kna1`, `WIP_ENTITY_ID`). Other skills in the suite (`silver-acceptance`, `domain-governance`, and others) still carry customer names and are a separate change
+- the rubric's Blocked section now carries the Step 2.7 (f) filter-column clause, matching Critical Rule 5 (the two had drifted apart). The Blocked clauses in both places are checked for parity
+- Critical Rule 5 and self-audit 10 point to the rubric's "Report the coverage next to the grade" for the grade-line format, so there is one canonical copy
+- "until the Step 2C.4 decision is made" is removed. An excluded Populating system leaves its entity Partial while the data is absent, and accepting the exclusion does not change the grade
+- `domain-model-validation/phase-protocol.md`: the LIKE escape clause used `ESCAPE '\'`, which Spark SQL reads as an unterminated string literal. It is now `ESCAPE '\\'`, matching the form in `domain-documentation`
+
 ## [0.6.0] - 2026-12-22
 Synced from vibe-model-skills (PR #53). Adds the **Accept** and **Govern** loop stations. The
 other six core skills and the four clinical standards skills are unchanged.

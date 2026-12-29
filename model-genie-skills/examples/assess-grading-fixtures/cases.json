@@ -1,0 +1,281 @@
+{
+  "description": "Synthetic grading cases for the domain-model-assessment fit-grade rule (design 2026-12-29, S1). Each case is one entity's counts. scripts/check_assessment_rules.py derives the letter for each case from the letter table parsed out of the skill, applies the gate semantics (PC, FK partial, NULL_SOURCE, proxy-only) and compares with expected. Orphans and NULLs inside sourced columns must not change the gate. These cases test the letter table and the gate rules as written. They do not test what a live LLM run decides. Names and counts are synthetic.",
+  "cases": [
+    {
+      "id": "full-enrichment-b",
+      "description": "All Core columns sourced, every mandatory FK sourced. Enrichment 14 of 31.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 12,
+        "unsourced": 0,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 2,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 14,
+        "total": 31
+      },
+      "expected": {
+        "gate": "Full",
+        "letter": "B"
+      },
+      "reason": "Core 12/12 sourced; Enrichment 14/31 (45%) sets the letter only."
+    },
+    {
+      "id": "full-named-enrichment-group-unsourced-c",
+      "description": "All Core columns sourced. A named Enrichment group (6 columns) has no source. Gate Full, letter C.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 9,
+        "unsourced": 0,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 1,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 0,
+        "total": 6
+      },
+      "expected": {
+        "gate": "Full",
+        "letter": "C"
+      },
+      "reason": "Core 9/9 sourced; Enrichment 0/6 (0%) sets the letter only. Registry row, P1 (group of more than 3)."
+    },
+    {
+      "id": "partial-pc-core-parent-id",
+      "description": "One Core column is sourced for 3,000 of 12,000 rows (PC). Gate Partial, letter D.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 16,
+        "unsourced": 0,
+        "pc": [
+          {
+            "column": "parent_id",
+            "sourced": 3000,
+            "rows": 12000
+          }
+        ],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 1,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 9,
+        "total": 20
+      },
+      "expected": {
+        "gate": "Partial",
+        "letter": "D"
+      },
+      "reason": "PC: Core parent_id sourced for 3,000 of 12,000 child rows (25%); no link in the second source for the rest."
+    },
+    {
+      "id": "partial-core-unsourced-enrichment-complete",
+      "description": "One Core column has no source. Enrichment 100% sourced does not change the gate. Letter D.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 16,
+        "unsourced": 1,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 1,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 20,
+        "total": 20
+      },
+      "expected": {
+        "gate": "Partial",
+        "letter": "D"
+      },
+      "reason": "Core status_code unsourced for the full population: no bronze column in the orders source."
+    },
+    {
+      "id": "blocked-proxy-only",
+      "description": "The only candidate source records a different business process (Step 2.7 (g)). Blocked, letter F.",
+      "natural_key": "proxy_only",
+      "core": {
+        "total": 10,
+        "unsourced": 10,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 1,
+        "orphans": 0,
+        "partial": 1
+      },
+      "enrichment": {
+        "sourced": 0,
+        "total": 5
+      },
+      "expected": {
+        "gate": "Blocked",
+        "letter": "F"
+      },
+      "reason": "Only candidate source is a proxy for a different process (Step 2.7 (g))."
+    },
+    {
+      "id": "partial-core-null-source",
+      "description": "A Core column's only bronze source is 100% NULL (NULL_SOURCE). It counts as unsourced. Gate Partial, letter D.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 16,
+        "unsourced": 0,
+        "pc": [],
+        "null_source": 1,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 1,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 10,
+        "total": 10
+      },
+      "expected": {
+        "gate": "Partial",
+        "letter": "D"
+      },
+      "reason": "Core close_date is NULL_SOURCE (100% NULL across all rows); the entity is Partial, not Full."
+    },
+    {
+      "id": "partial-fk-sourced-for-part",
+      "description": "A mandatory intra-domain FK is sourced for only part of the population (PC). Gate Partial, letter D.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 12,
+        "unsourced": 0,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 2,
+        "orphans": 0,
+        "partial": 1
+      },
+      "enrichment": {
+        "sourced": 14,
+        "total": 31
+      },
+      "expected": {
+        "gate": "Partial",
+        "letter": "D"
+      },
+      "reason": "PC: Core customer_id (FK) sourced for 8,000 of 12,000 order rows (67%); the rest have no source link."
+    },
+    {
+      "id": "full-fk-orphans-not-partial",
+      "description": "Every mandatory FK is sourced. 15 values are present but match no parent: FK_ORPHAN gaps. The gate is unaffected. Letter B.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 12,
+        "unsourced": 0,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 2,
+        "orphans": 15,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 14,
+        "total": 31
+      },
+      "expected": {
+        "gate": "Full",
+        "letter": "B"
+      },
+      "reason": "Core 12/12 sourced; FK_ORPHAN gap for 15 order rows whose parent is missing. Gate unaffected."
+    },
+    {
+      "id": "full-nulls-inside-sourced-column",
+      "description": "Every Core column is sourced. 700 NULL cells sit inside a sourced column. That is not PC, and the gate is unaffected. Letter B.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 12,
+        "unsourced": 0,
+        "pc": [],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 700
+      },
+      "mandatory_fk": {
+        "total": 2,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 14,
+        "total": 31
+      },
+      "expected": {
+        "gate": "Full",
+        "letter": "B"
+      },
+      "reason": "Core 12/12 sourced; order_date NULL on 700 rows recorded in the null share, gate unaffected."
+    },
+    {
+      "id": "partial-payment-bill-id-pc",
+      "description": "Core bill_id is sourced for 4,000 of 15,000 payments (PC). A structure decision cited on another column is not a reason for the gate. Gate Partial, letter D.",
+      "natural_key": "sourced",
+      "core": {
+        "total": 11,
+        "unsourced": 0,
+        "pc": [
+          {
+            "column": "bill_id",
+            "sourced": 4000,
+            "rows": 15000
+          }
+        ],
+        "null_source": 0,
+        "null_cells_in_sourced_columns": 0
+      },
+      "mandatory_fk": {
+        "total": 2,
+        "orphans": 0,
+        "partial": 0
+      },
+      "enrichment": {
+        "sourced": 9,
+        "total": 14
+      },
+      "expected": {
+        "gate": "Partial",
+        "letter": "D"
+      },
+      "reason": "PC: Core bill_id sourced for 4,000 of 15,000 payments (26.7%).",
+      "reason_must_not_contain": [
+        "D2",
+        "pending model fix"
+      ]
+    }
+  ]
+}

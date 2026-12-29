@@ -10,7 +10,7 @@ Run this for every schema discovered in or adjacent to the target domain.
 **Run this ONE check before the rest of Phase 3.** Phase 3 is heavy (grain analysis, purpose
 classification, integration options A/B/C, Step 3.8 KPI oracle), but on a green-field domain it
 collapses to nothing — and forcing the full protocol over an empty result set is wasted motion (the
-sales-order run had no existing sales_order silver/gold and still walked the whole phase).
+prior run had no existing order silver/gold and still walked the whole phase).
 
 Confirm whether any existing model exists to integrate. Scan **every catalog that could hold one** —
 the gold catalog AND the silver/sandbox catalog (they are often different). Run one probe per
@@ -91,13 +91,13 @@ inherit conclusions"). When Phase 2B.1's abbreviated path applies, this inherita
 
 For each fact table in the existing model, determine its grain:
 - **What is one row?** (one event? one daily aggregate? one demand line? one LPN?)
-- **What is the coverage scope?** (all plants? only DFF-connected? only one source system?)
+- **What is the coverage scope?** (all plants? only the connected sites? only one source system?)
 - **How does this grain compare to the V2 target entity?**
 
 Grain mismatch types:
 | Mismatch | Description | Implication |
 | --- | --- | --- |
-| Scope mismatch | Existing covers a subset of the domain (e.g., DFF plants only vs all EBS plants) | V2 needs additional source to fill the gap; existing model is a partial feed only |
+| Scope mismatch | Existing covers a subset of the domain (e.g., connected plants only vs all plants) | V2 needs additional source to fill the gap; existing model is a partial feed only |
 | Level mismatch | Existing is at a finer or coarser grain than V2 target | Aggregation or explosion required; complex transformation, not a simple copy |
 | Entity mismatch | Existing uses a different primary entity (e.g., LPN vs WIP job) | Not a fold-in; the two models answer different questions |
 | Full overlap | Existing covers the same population at the same grain | Clean fold-in candidate — proceed to Step 3.3 |
@@ -190,13 +190,13 @@ but grain/naming mismatch makes direct fold-in impractical.
 
 ## Step 3.6 — Source Quality Uplift Table
 
-For every DFF silver table that maps to a V2 entity under Option B (consume-as-source),
+For every existing silver table that maps to a V2 entity under Option B (consume-as-source),
 document the quality uplift vs re-reading bronze:
 
 | Existing table | V2 entity | Quality uplift | Coverage caveat |
 | --- | --- | --- | --- |
-| (example) `fact_material_transaction` | `wip_material_transaction` | Pre-filtered to ABL orgs; already deduped; has surrogate keys. Saves re-reading 992M bronze rows | None — full org coverage |
-| (example) `fact_lpn_header` | `production_lot` | LPN-to-WIP linkage pre-joined; production dates computed | DFF-connected plants only; non-DFF plants have no LPN records |
+| (example) `fact_material_transaction` | `wip_material_transaction` | Pre-filtered to the in-scope orgs; already deduped; has surrogate keys. Saves re-reading the full bronze table | None — full org coverage |
+| (example) `fact_{header}` | `{entity}` | {linkage} pre-joined; derived dates computed | connected sites only; unconnected sites have no {record} records |
 
 ---
 
@@ -254,9 +254,9 @@ Output the KPI-coverage table:
 
 | # | KPI / Metric | Computed by (gold/dashboard) | Inputs it needs (grain · measures · dims) | Silver support | Missing input | Disposition |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | (example) Schedule Compliance % | `o9_gold` compliance MV + DFF dashboard | job grain · scheduled vs actual completion date · plant, focus_factory | Partial | `focus_factory` dimension absent | vibe-model prompt (structural) |
-| 2 | (example) OEE % | DFF OEE dashboard | shift grain · availability × performance × quality · line, shift | Unsupported | `shift` dimension absent | vibe-model prompt (structural) |
-| 3 | (example) Monthly Production Actuals | gold `production_actuals` MV | month × plant · completed qty | Supported | — | — |
+| 1 | (example) Schedule Compliance % | `{gold_schema}` compliance MV + dashboard | job grain · scheduled vs actual completion date · plant, site | Partial | `site` dimension absent | vibe-model prompt (structural) |
+| 2 | (example) OEE % | OEE dashboard | shift grain · availability × performance × quality · line, shift | Unsupported | `shift` dimension absent | vibe-model prompt (structural) |
+| 3 | (example) Monthly Production Actuals | gold `{actuals_mv}` MV | month × plant · completed qty | Supported | — | — |
 
 ### Step 3.8.3 — Route gaps to the human gate
 
